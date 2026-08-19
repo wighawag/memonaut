@@ -107,7 +107,13 @@ export interface SearchHit {
 	role: string;
 	tool: string | null;
 	ts: string | null;
-	kind: ChunkKind;
+	/**
+	 * Which extracted text this hit is about. Always set on the full-text path,
+	 * where a hit IS a chunk. Absent on the regex path when the match landed
+	 * outside any extracted text (see `matchedIn`), because inventing a kind
+	 * there would be a guess presented as a fact.
+	 */
+	kind?: ChunkKind;
 	snippet: string;
 	score: number;
 	/** Threads carrying this entry, most recently active first (may be capped). */
@@ -116,6 +122,22 @@ export interface SearchHit {
 	threadTotal: number;
 	/** Further matches in the same lineage that were folded into this group. */
 	otherHits: number;
+	/**
+	 * Regex path only: where the matched bytes actually live.
+	 *
+	 * - `index`: in extracted text that is also indexed, so a full-text query
+	 *   could in principle have found it too.
+	 * - `transcript`: in what someone actually said or ran, but NOT in the index.
+	 *   Either the tier excludes that kind (tool output, by default) or the text
+	 *   sits past where the chunk was truncated. This is the whole reason to
+	 *   reach for a regex search.
+	 * - `structure`: in the transcript's JSON scaffolding, a key, an id or an
+	 *   escape sequence, rather than in anything anyone wrote. Distinct from
+	 *   `transcript` on purpose: the content around it may well be indexed, and
+	 *   claiming otherwise would be exactly the dishonesty the flag exists to
+	 *   prevent.
+	 */
+	matchedIn?: 'index' | 'transcript' | 'structure';
 }
 
 export interface ThreadRef {

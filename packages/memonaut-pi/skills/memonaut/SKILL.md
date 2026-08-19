@@ -43,6 +43,8 @@ Search words the **user or you would have typed**, not words you would use to de
 
 If a query fails to parse as FTS5 it is retried as quoted literal tokens, so pasting `handleToolCall(x)` is safe.
 
+FTS5 tokenises, so it cannot match *inside* an identifier (`ToolCall` does not find `handleToolCall`), and it only sees text the index holds. When you need either, use the exact path below.
+
 ## Narrowing
 
 Everything is global by default, which is usually right and occasionally noisy.
@@ -78,6 +80,22 @@ chunk_fts                               -- FTS5 index over chunk.text
 
 The connection is read-only. Always include a `LIMIT`.
 
+## Exact search: the CLI's `--regex`
+
+There is **no regex tool**. When full-text search structurally cannot answer, use the shell:
+
+```sh
+recall search --regex 'ERR_[A-Z_]+' --since 30d
+recall search --regex 'handleToolCall(' -F --project wherever   # -F: literal, not a regex
+```
+
+It runs ripgrep over the **original transcripts**, so it reaches two things the tools cannot:
+
+- text *inside* an identifier, which FTS5 cannot tokenise to;
+- text the index does not hold at all, above all **tool output** (42% of the bytes, not indexed by default) and the tail of long tool-call arguments. A hit that came from such text is labelled `read from the transcript · this ... text is not indexed`. If a user insists something was definitely said and search finds nothing, this is usually why. (A hit labelled `matched the transcript JSON, not the message text` is different: your pattern hit a JSON key or an id, not anything anyone wrote.)
+
+It is fork-aware and filtered exactly like a normal search (`--project`, `--role`, `--since`, ...), and it still never reads an ignored or private transcript. It is roughly 5x slower than the indexed query and has **no relevance ranking**: results are ordered by recency, so the first one is the most recent match, not the best one. Search full-text first; reach for `--regex` when you know the exact string.
+
 ## Without the pi tools
 
 If `recall_search` is not available, the same index is reachable from the shell:
@@ -94,7 +112,7 @@ Add `--json` for machine-readable output. If it reports no index, the user needs
 ## What is not there
 
 - **Private conversations.** The user's config lists working directories that are indexed for them but never exposed to tools. If a thread comes back as private, do not try to route around it; tell the user.
-- **Full tool output.** Tool results are stored truncated or not at all (they are 42% of the bytes and rarely what anyone is looking for). The discussion is indexed; the command output usually is not. For full fidelity the original transcript is still on disk.
+- **Full tool output.** Tool results are stored truncated or not at all (they are 42% of the bytes and rarely what anyone is looking for). The discussion is indexed; the command output usually is not. For full fidelity the original transcript is still on disk, and `recall search --regex` reads it.
 - **Anything the user chose to ignore.** Ignored directories were never read at all.
 
 ## Reporting back

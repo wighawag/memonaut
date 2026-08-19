@@ -14,4 +14,4 @@ import {silenceSqliteWarning} from './quiet.js';
 silenceSqliteWarning();
 
 const {run} = await import('./cli-main.js');
-run();
+await run();

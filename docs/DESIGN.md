@@ -114,6 +114,43 @@ relevance = -bm25(chunk_fts) × KIND_WEIGHT[kind] × recencyBoost(ts)
 
 Results are grouped by lineage, keeping the best hit and reporting how many others were folded in. SQL over-fetches (20x the limit) because both re-weighting and grouping collapse rows.
 
+## Exact search: `--regex`, delegated to ripgrep
+
+FTS5 tokenises, so it can never match inside an identifier and it only knows the text the tier extracted. Trigram tokenisation would fix the first at roughly triple the index size, and would do nothing about the second. So the exact path reads the **original transcripts** and ripgrep does the scanning.
+
+What that buys, and why it is not just `rg ~/.pi/agent/sessions`:
+
+1. **The candidate file list comes from the index, never from a directory walk.** The index already encodes the ignore rules (an ignored transcript was never read at all), the `private` flag, and the cwd/project/time filters. A walk would happily open files the user said never to read, and no filtering afterwards would undo that.
+2. **A matched line is resolved by `(lineage_id, entry_key)`**, read out of the matched line's own JSON, because each transcript line is exactly one entry. Never by byte offset: `entry.byte_offset` is the offset in the file that *first* recorded the entry, and a fork's copy of that same entry sits somewhere else entirely in the child file, so an offset join would silently miss or mismatch.
+3. **Forks deduplicate.** A fork copies the shared prefix, so rg reports a shared entry once per fork file. The result is one hit carrying N threads, identical to what the FTS path produces. This is the single easiest thing to get wrong, and it is the first test in `test/regex.test.ts`.
+4. **Ranking-free.** There is no bm25 here and inventing a score would be a lie, so results are ordered by the matched entry's recency and grouped by lineage. The rendering is the same, so nothing new has to be learned.
+
+Measured on the same corpus (3,822 visible transcripts, ~2 GB), warm cache:
+
+| Operation | Cost |
+|---|---|
+| `rg --json` over the sessions tree, no matches | 219 ms |
+| `recall search --regex`, no matches, whole corpus, including node startup | **380 ms** |
+| `recall search` (FTS), same conditions | 70 ms |
+
+So exact search costs about 5x a full-text query and is still interactive. That ratio is the honest reason both paths exist: FTS5 is what you reach for, regex is what you reach for when FTS5 structurally cannot answer.
+
+Two bounds keep a pathological pattern from turning into an unbounded read: `-m` per file (default 200) and a stop after 2,000 matching entries, reported rather than hidden. Both are flags. `--json` output echoes the whole matching line, and a transcript line can be megabytes (a base64 image), so rg's output is consumed as a stream and never accumulated.
+
+When rg is missing, the command fails with an install hint. A JavaScript fallback would mean scanning 2 GB of JSONL at a fraction of the speed while pretending nothing was wrong.
+
+### What the index does not hold
+
+The main reason to reach for the exact path is that it can match text the index *never had*: tool output is 42% of the bytes and is excluded below tier `full`, and tool-call arguments are truncated at `toolArgsHeadBytes`. So every hit reports where the matched bytes actually live, in `matchedIn`, checked with rg's own `submatches[0]` (a literal, whatever the pattern was, which is why no Rust-regex-to-JavaScript translation is needed):
+
+| `matchedIn` | Meaning | Rendered as |
+|---|---|---|
+| `index` | in extracted text that is indexed too | nothing; an ordinary hit |
+| `transcript` | in what someone said or ran, but not in the index | *read from the transcript, this toolResult text is not indexed* |
+| `structure` | in the JSON scaffolding: a key, an id, an escape | *matched the transcript JSON, not the message text* |
+
+The third case is why this is three-valued and not a `beyondIndex` boolean. A pattern like `"timestamp":` is in no chunk, so a two-way test calls it "not indexed" and slanders an entry whose text is indexed perfectly well. A label that fires on scaffolding means nothing when it fires on tool output, and the label is the whole honesty claim. A `structure` hit also carries no `kind`, because none of them is true, so a `--kind` filter excludes it rather than guessing.
+
 ## Rejected alternatives
 
 - **A server-based engine (Meilisearch, Typesense, Elastic).** A tool used by a human, a CLI, and several agent processes should not require a daemon to be running.
@@ -121,4 +158,5 @@ Results are grouped by lineage, keeping the best hit and reporting how many othe
 - **DuckDB.** Excellent for aggregate questions over the transcripts, weak incremental full-text. The read-only `sql` command covers the analytics use case against the same file.
 - **A vector store as the primary index.** Most real queries contain a literal identifier. Lexical first; embeddings can be layered on later over user/assistant text only (~170 MB, tractable).
 - **A generic remote SQL abstraction over the storage layer.** Ingest reads the local filesystem and can never be remote, so abstracting the write path buys nothing; and a batch-only interface gives up streaming, extension loading (`sqlite-vec` later) and read-only enforcement, which is exactly where the safety story lives. If a remote backend is ever wanted, the seam belongs on the read path alone.
-- **Trigram tokenisation for substring search.** Roughly triples the index. `rg` over the raw transcripts already does this well, and the two tools stay complementary.
+- **Trigram tokenisation for substring search.** Roughly triples the index, and still would not see the 42% of bytes the tier excludes. `rg` over the raw transcripts already does this well, so it is delegated to instead (see `--regex` above) and the two paths stay complementary.
+- **Exposing `--regex` through the pi tools.** It is a slower, unbounded-output path whose whole point is reaching content the index deliberately does not hold, which is a different limits question from the capped, indexed tools. It stays CLI-only until that is thought through.

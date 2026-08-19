@@ -25,6 +25,7 @@ Requires Node 22.5+ (it uses the built-in `node:sqlite`, so there is no native m
 recall search steering queue --project wherever --since 30d
 recall search '"fork point" OR parentSession' --threads all
 recall search --tool bash 'fuser -k'
+recall search --regex 'ERR_[A-Z_]+' --since 30d       # exact, via ripgrep
 recall show 2585                       # print a thread by id
 recall sql "select project, count(*) n from file group by 1 order by n desc limit 10"
 recall stats
@@ -50,6 +51,28 @@ agent-runner · user 2026-06-23 10:11
 
 **Ranking is not just bm25.** Hits are weighted by kind (a session name or something you typed outranks a thinking block or a tool argument), nudged gently by recency, and grouped by fork lineage so one chatty conversation cannot own the page.
 
+**And when you do want grep, `--regex` is grep done properly.** See below: same filters, same fork-aware output, and it still never opens a transcript you told it to ignore.
+
+## Exact search: `--regex`
+
+Full-text search tokenises, so it cannot match inside an identifier, and it only knows the text your tier indexed. `--regex` hands the scan to [ripgrep](https://github.com/BurntSushi/ripgrep) over the **original transcripts** and reports the results in exactly the same shape.
+
+```sh
+recall search --regex 'ERR_[A-Z_]+' --since 30d
+recall search --regex 'handleToolCall(' -F --project wherever
+recall search --regex 'timed?.out' -i --role user
+```
+
+(`--regex` takes the pattern, so short flags go after it.)
+
+- **It reads files the index does not fully hold.** Tool output is 42% of the bytes and is not indexed below tier `full`; tool-call arguments are truncated. So `--regex` finds things no full-text query can. When a hit came from text the index does not have, the result says so: `read from the transcript · this toolResult text is not indexed`. That is the main reason to reach for it. A match on the transcript's JSON scaffolding (a key, an id) is labelled separately and honestly, because the message around it is usually indexed just fine.
+- **It still respects your config.** The candidate files come from the index, not from a directory walk, so `ignore`d transcripts are never opened and `private` ones need `--private`. Every filter (`--cwd`, `--project`, `--role`, `--tool`, `--since`, `--until`) applies.
+- **Forks still collapse.** A fork copies the shared prefix, so plain `rg` shows you the same conversation N times. Here a shared match is one result carrying N threads, as always.
+- **There is no ranking**, because there is no bm25 to rank with. Results are ordered by recency of the match.
+- `-i` case-insensitive, `-F` literal string, `--max-per-file` and `--max-matches` bound a pathological pattern. Multiline is off.
+
+A full scan of a 2 GB corpus costs ~380 ms against ~70 ms for the indexed query, so use full-text first and reach for `--regex` when it structurally cannot answer. Requires `rg` on your PATH (or `MEMONAUT_RG` pointing at it); if it is missing the command says so and exits rather than quietly scanning 2 GB of JSONL in JavaScript.
+
 ## For agents: the pi package
 
 `memonaut-pi` registers three read-only tools and ships a skill that teaches an agent when to reach for them.
@@ -60,13 +83,15 @@ pi install memonaut-pi
 
 | Tool | Purpose |
 |---|---|
-| `recall_search` | Find past discussion. Global by default; `project`, `cwd`, `role`, `tool`, `since` narrow it. |
+| `recall_search` | Find past discussion (full-text). Global by default; `project`, `cwd`, `role`, `tool`, `since` narrow it. |
 | `recall_thread` | Read one conversation in order, paginated, with inherited entries marked. |
 | `recall_sql` | Read-only SQL for aggregates ("which projects did I touch in July"). |
 
 Scope is global on purpose: "what did we decide about X" usually means a decision taken in another repo on another day, so defaulting to the current project would make the tool useless for its main job.
 
 Transcripts matched by the config's `private` globs are **never** returned by these tools, and no tool parameter can override that. Output is capped (`MEMONAUT_TOOL_MAX_CHARS`, default 6000) so one call cannot flood the context, and the index is caught up before a query at most once every 15 s (`MEMONAUT_TOOL_SYNC_TTL_MS`).
+
+`--regex` is deliberately **not** exposed as a tool. It is slower and its output is unbounded by construction, which needs its own limits story rather than being bolted onto the capped tools.
 
 ## Configuration
 
@@ -103,7 +128,7 @@ Changing the tier forces a rebuild, which is fine: the index is a derived cache 
 
 The query is an [FTS5 MATCH expression](https://www.sqlite.org/fts5.html#full_text_query_syntax): bare words are ANDed, `"quoted phrases"` match in order, `OR` / `NOT` / `NEAR(a b, 5)` work, and a trailing `*` is a prefix search. If your query does not parse as FTS5 (say you typed `handleToolCall(x)`), it is retried as quoted literal tokens rather than throwing a parser error at you. `--raw` turns that off.
 
-Full-text search does not do substring-inside-identifier matching. For that, use `rg` directly on the transcripts: the two tools are complementary, and this one never pretends otherwise.
+Full-text search does not do substring-inside-identifier matching, and it can only find text your tier indexed. That is what `--regex` is for; the two paths are complementary and neither pretends to be the other.
 
 ## Security
 
@@ -111,11 +136,11 @@ The index concentrates every secret that ever passed through a transcript into o
 
 ## Status
 
-Working today: config, incremental indexing, fork-aware search, `show`, read-only `sql`, `stats`, and the pi tools + skill.
+Working today: config, incremental indexing, fork-aware search, exact `--regex` search via ripgrep, `show`, read-only `sql`, `stats`, and the pi tools + skill.
 
 There is deliberately **no watcher daemon**: a warm catch-up over a 3,800-file corpus costs ~120 ms, so the lazy sync before each query already keeps the index fresh, and a daemon would buy that back at the price of a supervised process, a lock, and unreliable recursive `fs.watch`. See `docs/DESIGN.md` for the measurements and for what would actually justify one (embeddings, push notifications, or a 10x larger corpus).
 
-Next: `--regex` delegating to ripgrep, a wherever integration, and an optional semantic layer over user/assistant text.
+Next: a wherever integration, and an optional semantic layer over user/assistant text.
 
 ## License
 

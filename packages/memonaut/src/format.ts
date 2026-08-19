@@ -117,6 +117,18 @@ export function renderHit(hit: SearchHit, opts: RenderOptions): string {
 		meta.push(
 			`${hit.otherHits} more match${hit.otherHits === 1 ? '' : 'es'} in this lineage`,
 		);
+	// The regex path reads the original transcripts, so it can match text no
+	// full-text query could reach: a kind the tier excludes (tool output is 42%
+	// of the bytes), or text past where a chunk was truncated. Saying so is the
+	// difference between a surprising result and an informative one. A match on
+	// the JSON scaffolding is NOT that, and has to say something else: the
+	// content around it is very probably indexed.
+	if (hit.matchedIn === 'transcript') {
+		const what = hit.kind ? `this ${hit.kind} text` : 'this text';
+		meta.push(`read from the transcript · ${what} is not indexed`);
+	} else if (hit.matchedIn === 'structure') {
+		meta.push('matched the transcript JSON, not the message text');
+	}
 	if (meta.length) lines.push('  ' + style.dim(meta.join(' · ')));
 
 	for (const thread of hit.threads) {
