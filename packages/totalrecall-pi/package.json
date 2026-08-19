@@ -1,0 +1,72 @@
+{
+	"name": "totalrecall-pi",
+	"version": "0.0.0",
+	"description": "pi tool + skill for totalrecall: let the agent search past conversation transcripts",
+	"license": "AGPL-3.0-only",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/wighawag/totalrecall.git",
+		"directory": "packages/totalrecall-pi"
+	},
+	"bugs": {
+		"url": "https://github.com/wighawag/totalrecall/issues"
+	},
+	"homepage": "https://github.com/wighawag/totalrecall#readme",
+	"keywords": [
+		"pi-package",
+		"pi",
+		"coding-agent",
+		"search",
+		"transcripts",
+		"memory"
+	],
+	"publishConfig": {
+		"access": "public"
+	},
+	"type": "module",
+	"main": "dist/index.js",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist",
+		"src",
+		"skills"
+	],
+	"engines": {
+		"node": ">=22.5.0"
+	},
+	"pi": {
+		"extensions": [
+			"./dist/index.js"
+		],
+		"skills": [
+			"./skills"
+		]
+	},
+	"dependencies": {
+		"totalrecall": "workspace:*"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-coding-agent": "^0.80.3",
+		"@types/node": "^25.2.0",
+		"as-soon": "^0.1.5",
+		"tsx": "^4.21.0",
+		"typebox": "^1.1.38",
+		"typescript": "^5.3.3",
+		"vitest": "^4.0.18"
+	},
+	"scripts": {
+		"build": "tsc",
+		"dev": "as-soon -w src pnpm build",
+		"test": "vitest run",
+		"test:watch": "vitest"
+	}
+}

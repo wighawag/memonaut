@@ -1,0 +1,462 @@
+import type {DB} from './db.js';
+import {matcher} from './glob.js';
+import type {ChunkKind, SearchHit, ThreadRef} from './model.js';
+import {KIND_WEIGHT} from './model.js';
+
+export interface FileRecord {
+	id: number;
+	path: string;
+	source: string;
+	session_uuid: string | null;
+	cwd: string | null;
+	project: string | null;
+	name: string | null;
+	parent_id: number | null;
+	lineage_id: number | null;
+	lineage_depth: number;
+	orphaned: number;
+	private: number;
+	started: string | null;
+	last_activity: string | null;
+	entry_count: number;
+}
+
+export interface SearchQuery {
+	/** FTS5 MATCH expression (see `docs/QUERIES.md`). */
+	text: string;
+	cwd?: string[];
+	project?: string[];
+	role?: string[];
+	tool?: string[];
+	kind?: ChunkKind[];
+	since?: string;
+	until?: string;
+	includePrivate?: boolean;
+	limit?: number;
+	/** Threads listed per group; the total is always reported. */
+	threadLimit?: number;
+	/** Disable the recency nudge and rank purely on bm25 x kind weight. */
+	noRecency?: boolean;
+	/** Pass the query to FTS5 verbatim, never fall back to quoting. */
+	raw?: boolean;
+}
+
+export interface SearchOutcome {
+	hits: SearchHit[];
+	/** The MATCH expression actually used, after any quoting fallback. */
+	usedQuery: string;
+	/** Total groups found before `limit` was applied. */
+	scanned: number;
+	quotedFallback: boolean;
+}
+
+export function loadFiles(db: DB): Map<number, FileRecord> {
+	const rows = db
+		.prepare(
+			`SELECT id, path, source, session_uuid, cwd, project, name, parent_id, lineage_id,
+              lineage_depth, orphaned, private, started, last_activity, entry_count
+       FROM file`,
+		)
+		.all() as unknown as FileRecord[];
+	const out = new Map<number, FileRecord>();
+	for (const row of rows) out.set(Number(row.id), row);
+	return out;
+}
+
+/** Quote every token, turning a hostile string into a valid FTS5 AND query. */
+export function quoteQuery(text: string): string {
+	const tokens = text.match(/[^\s]+/g) ?? [];
+	const quoted = tokens.map((t) => '"' + t.replace(/"/g, '""') + '"');
+	return quoted.join(' ');
+}
+
+function inList(
+	column: string,
+	values: string[] | undefined,
+): {sql: string; args: string[]} {
+	if (!values || values.length === 0) return {sql: '', args: []};
+	const placeholders = values.map(() => '?').join(', ');
+	return {sql: ` AND ${column} IN (${placeholders})`, args: values};
+}
+
+function recencyBoost(ts: string | null, now: number): number {
+	if (!ts) return 1;
+	const t = Date.parse(ts);
+	if (Number.isNaN(t)) return 1;
+	const ageDays = Math.max(0, (now - t) / 86_400_000);
+	// A gentle nudge, not a sort: 1.25x for today, ~1.0x after a year.
+	return 1 + 0.25 * Math.exp(-ageDays / 120);
+}
+
+interface RawHit {
+	entry_id: number;
+	entry_key: string;
+	lineage_id: number;
+	role: string;
+	tool: string | null;
+	ts: string | null;
+	kind: ChunkKind;
+	bm: number;
+	snip: string;
+}
+
+export function search(
+	db: DB,
+	query: SearchQuery,
+	now = Date.now(),
+): SearchOutcome {
+	const limit = query.limit ?? 20;
+	const threadLimit = query.threadLimit ?? 3;
+	const files = loadFiles(db);
+
+	// Visibility is decided per THREAD, because a lineage can in principle span
+	// working directories. The lineage set below is only a prefilter.
+	const cwdMatch = query.cwd && query.cwd.length ? matcher(query.cwd) : null;
+	const projectMatch =
+		query.project && query.project.length ? new Set(query.project) : null;
+	const visibleFiles = new Set<number>();
+	const visibleLineages = new Set<number>();
+	for (const file of files.values()) {
+		if (!query.includePrivate && file.private) continue;
+		if (cwdMatch && !cwdMatch(file.cwd)) continue;
+		if (projectMatch && !(file.project && projectMatch.has(file.project)))
+			continue;
+		visibleFiles.add(Number(file.id));
+		if (file.lineage_id !== null) visibleLineages.add(Number(file.lineage_id));
+	}
+
+	const totalLineages = new Set<number>();
+	for (const file of files.values())
+		if (file.lineage_id !== null) totalLineages.add(Number(file.lineage_id));
+
+	const clauses: string[] = [];
+	const args: unknown[] = [];
+	for (const part of [
+		inList('e.role', query.role),
+		inList('e.tool', query.tool),
+		inList('c.kind', query.kind),
+	]) {
+		if (part.sql) {
+			clauses.push(part.sql);
+			args.push(...part.args);
+		}
+	}
+	if (query.since) {
+		clauses.push(' AND e.ts >= ?');
+		args.push(query.since);
+	}
+	if (query.until) {
+		clauses.push(' AND e.ts <= ?');
+		args.push(query.until);
+	}
+	// Only push the lineage set into SQL when it actually narrows things down;
+	// a 3,000-element IN list to exclude nothing is a waste.
+	if (
+		visibleLineages.size > 0 &&
+		visibleLineages.size < totalLineages.size * 0.5
+	) {
+		const ids = [...visibleLineages];
+		clauses.push(` AND e.lineage_id IN (${ids.map(() => '?').join(', ')})`);
+		args.push(...ids);
+	}
+
+	// Over-fetch: grouping by lineage and re-weighting by kind both collapse rows.
+	const fetch = Math.min(2000, Math.max(200, limit * 20));
+
+	const sql = `
+    SELECT e.id AS entry_id, e.entry_key, e.lineage_id, e.role, e.tool, e.ts,
+           c.kind AS kind,
+           bm25(chunk_fts) AS bm,
+           snippet(chunk_fts, 0, '\u0001', '\u0002', '…', 14) AS snip
+    FROM chunk_fts
+    JOIN chunk c ON c.id = chunk_fts.rowid
+    JOIN entry e ON e.id = c.entry_id
+    WHERE chunk_fts MATCH ?${clauses.join('')}
+    ORDER BY bm
+    LIMIT ?
+  `;
+
+	let usedQuery = query.text;
+	let quotedFallback = false;
+	let rows: RawHit[];
+	try {
+		rows = db
+			.prepare(sql)
+			.all(usedQuery, ...(args as never[]), fetch) as unknown as RawHit[];
+	} catch (err) {
+		if (query.raw)
+			throw new Error(`invalid FTS5 query: ${(err as Error).message}`);
+		usedQuery = quoteQuery(query.text);
+		quotedFallback = true;
+		if (!usedQuery) throw new Error('empty query');
+		rows = db
+			.prepare(sql)
+			.all(usedQuery, ...(args as never[]), fetch) as unknown as RawHit[];
+	}
+
+	const memberStmt = db.prepare(
+		'SELECT file_id, seq FROM membership WHERE entry_id = ?',
+	);
+
+	const groups = new Map<number, SearchHit>();
+	const order: number[] = [];
+	for (const row of rows) {
+		const kind = row.kind;
+		const weight = KIND_WEIGHT[kind] ?? 1;
+		const score =
+			-Number(row.bm) *
+			weight *
+			(query.noRecency ? 1 : recencyBoost(row.ts, now));
+
+		const lineageId = Number(row.lineage_id);
+		const existing = groups.get(lineageId);
+		if (existing) {
+			existing.otherHits++;
+			if (score > existing.score) {
+				// A better hit in the same lineage takes over the group, keeping the
+				// count of everything it displaced.
+				const otherHits = existing.otherHits;
+				const replaced = buildHit(
+					row,
+					kind,
+					score,
+					memberStmt,
+					files,
+					visibleFiles,
+					threadLimit,
+				);
+				if (replaced) {
+					replaced.otherHits = otherHits;
+					groups.set(lineageId, replaced);
+				}
+			}
+			continue;
+		}
+		const hit = buildHit(
+			row,
+			kind,
+			score,
+			memberStmt,
+			files,
+			visibleFiles,
+			threadLimit,
+		);
+		if (!hit) continue;
+		groups.set(lineageId, hit);
+		order.push(lineageId);
+	}
+
+	const hits = order
+		.map((id) => groups.get(id))
+		.filter((h): h is SearchHit => Boolean(h))
+		.sort((a, b) => b.score - a.score);
+
+	return {
+		hits: hits.slice(0, limit),
+		usedQuery,
+		scanned: hits.length,
+		quotedFallback,
+	};
+}
+
+function buildHit(
+	row: RawHit,
+	kind: ChunkKind,
+	score: number,
+	memberStmt: ReturnType<DB['prepare']>,
+	files: Map<number, FileRecord>,
+	visibleFiles: Set<number>,
+	threadLimit: number,
+): SearchHit | null {
+	const members = memberStmt.all(row.entry_id) as unknown as Array<{
+		file_id: number;
+		seq: number;
+	}>;
+	const threads: ThreadRef[] = [];
+	for (const m of members) {
+		const fileId = Number(m.file_id);
+		if (!visibleFiles.has(fileId)) continue;
+		const file = files.get(fileId);
+		if (!file) continue;
+		threads.push({
+			fileId,
+			path: file.path,
+			name: file.name,
+			cwd: file.cwd,
+			project: file.project,
+			lastActivity: file.last_activity,
+			entryCount: Number(file.entry_count),
+			seq: Number(m.seq),
+			after: Math.max(0, Number(file.entry_count) - Number(m.seq) - 1),
+			isRoot: Number(file.lineage_id) === fileId,
+		});
+	}
+	// Every visible thread that inherited this entry is a result. Most recently
+	// active first: when a fork family matches on shared history, the thread you
+	// touched last is the one you almost always mean.
+	threads.sort((a, b) =>
+		(b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''),
+	);
+	if (threads.length === 0) return null;
+
+	return {
+		entryId: Number(row.entry_id),
+		entryKey: row.entry_key,
+		lineageId: Number(row.lineage_id),
+		role: row.role,
+		tool: row.tool,
+		ts: row.ts,
+		kind,
+		snippet: row.snip,
+		score,
+		threads:
+			threadLimit < 0 ? threads : threads.slice(0, Math.max(threadLimit, 1)),
+		threadTotal: threads.length,
+		otherHits: 0,
+	};
+}
+
+/** Resolve a user-supplied reference to a thread: file id, uuid prefix, or path. */
+export function resolveThread(db: DB, ref: string): FileRecord | null {
+	if (/^\d+$/.test(ref)) {
+		const byId = db
+			.prepare('SELECT * FROM file WHERE id = ?')
+			.get(Number(ref)) as unknown as FileRecord | undefined;
+		if (byId) return byId;
+	}
+	const byPath = db
+		.prepare('SELECT * FROM file WHERE path = ?')
+		.get(ref) as unknown as FileRecord | undefined;
+	if (byPath) return byPath;
+	const byUuid = db
+		.prepare(
+			'SELECT * FROM file WHERE session_uuid LIKE ? ORDER BY last_activity DESC LIMIT 1',
+		)
+		.get(ref + '%') as unknown as FileRecord | undefined;
+	if (byUuid) return byUuid;
+	const byName = db
+		.prepare(
+			'SELECT * FROM file WHERE name = ? ORDER BY last_activity DESC LIMIT 1',
+		)
+		.get(ref) as unknown as FileRecord | undefined;
+	return byName ?? null;
+}
+
+export interface ThreadEntry {
+	seq: number;
+	entryId: number;
+	entryKey: string;
+	role: string;
+	tool: string | null;
+	ts: string | null;
+	/** True when this entry was inherited from an ancestor rather than written here. */
+	shared: boolean;
+	/** Transcript that first recorded this entry, and where it lives verbatim. */
+	ownerPath: string | null;
+	byteOffset: number;
+	byteLength: number;
+	texts: Array<{kind: ChunkKind; text: string}>;
+}
+
+/**
+ * Read one thread back in order.
+ *
+ * `ownerPath` + byte range is the pointer back to the source transcript. The
+ * index deliberately stores tool output truncated (or not at all), so anything
+ * that needs full fidelity re-reads those bytes instead of trusting the cache.
+ */
+export function readThread(
+	db: DB,
+	fileId: number,
+	from = 0,
+	limit = 50,
+): ThreadEntry[] {
+	const rows = db
+		.prepare(
+			`SELECT m.seq AS seq, e.id AS entry_id, e.entry_key, e.role, e.tool, e.ts,
+              e.first_file, e.byte_offset, e.byte_len, f.path AS owner_path
+       FROM membership m
+       JOIN entry e ON e.id = m.entry_id
+       LEFT JOIN file f ON f.id = e.first_file
+       WHERE m.file_id = ? AND m.seq >= ?
+       ORDER BY m.seq LIMIT ?`,
+		)
+		.all(fileId, from, limit) as unknown as Array<{
+		seq: number;
+		entry_id: number;
+		entry_key: string;
+		role: string;
+		tool: string | null;
+		ts: string | null;
+		first_file: number;
+		byte_offset: number;
+		byte_len: number;
+		owner_path: string | null;
+	}>;
+	const chunkStmt = db.prepare(
+		'SELECT kind, text FROM chunk WHERE entry_id = ? ORDER BY part',
+	);
+	return rows.map((r) => ({
+		seq: Number(r.seq),
+		entryId: Number(r.entry_id),
+		entryKey: r.entry_key,
+		role: r.role,
+		tool: r.tool,
+		ts: r.ts,
+		shared: Number(r.first_file) !== fileId,
+		ownerPath: r.owner_path,
+		byteOffset: Number(r.byte_offset),
+		byteLength: Number(r.byte_len),
+		texts: chunkStmt.all(r.entry_id) as unknown as Array<{
+			kind: ChunkKind;
+			text: string;
+		}>,
+	}));
+}
+
+export interface IndexStatsRow {
+	files: number;
+	lineages: number;
+	forks: number;
+	entries: number;
+	memberships: number;
+	chunks: number;
+	privateFiles: number;
+	orphans: number;
+	projects: number;
+	oldest: string | null;
+	newest: string | null;
+}
+
+export function indexStats(db: DB): IndexStatsRow {
+	const one = <T>(sql: string): T => db.prepare(sql).get() as unknown as T;
+	const counts = one<{
+		files: number;
+		lineages: number;
+		forks: number;
+		privateFiles: number;
+		orphans: number;
+		projects: number;
+		oldest: string | null;
+		newest: string | null;
+	}>(`SELECT COUNT(*) AS files,
+             COUNT(DISTINCT lineage_id) AS lineages,
+             SUM(CASE WHEN parent_id IS NOT NULL THEN 1 ELSE 0 END) AS forks,
+             SUM(private) AS privateFiles,
+             SUM(orphaned) AS orphans,
+             COUNT(DISTINCT project) AS projects,
+             MIN(started) AS oldest,
+             MAX(last_activity) AS newest
+      FROM file`);
+	const entries = one<{n: number}>('SELECT COUNT(*) AS n FROM entry').n;
+	const memberships = one<{n: number}>(
+		'SELECT COUNT(*) AS n FROM membership',
+	).n;
+	const chunks = one<{n: number}>('SELECT COUNT(*) AS n FROM chunk').n;
+	return {
+		...counts,
+		entries: Number(entries),
+		memberships: Number(memberships),
+		chunks: Number(chunks),
+	};
+}

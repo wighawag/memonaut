@@ -1,0 +1,61 @@
+{
+	"name": "totalrecall",
+	"version": "0.0.0",
+	"description": "Index and search AI agent conversation transcripts (pi sessions and friends) from the CLI, from agents, and from your own code",
+	"license": "AGPL-3.0-only",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/wighawag/totalrecall.git",
+		"directory": "packages/totalrecall"
+	},
+	"bugs": {
+		"url": "https://github.com/wighawag/totalrecall/issues"
+	},
+	"homepage": "https://github.com/wighawag/totalrecall#readme",
+	"keywords": [
+		"search",
+		"index",
+		"transcripts",
+		"conversations",
+		"sessions",
+		"agent",
+		"sqlite",
+		"fts5",
+		"cli"
+	],
+	"publishConfig": {
+		"access": "public"
+	},
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"bin": {
+		"recall": "./dist/cli.js"
+	},
+	"files": [
+		"dist",
+		"src"
+	],
+	"engines": {
+		"node": ">=22.5.0"
+	},
+	"dependencies": {},
+	"devDependencies": {
+		"@types/node": "^25.2.0",
+		"as-soon": "^0.1.5",
+		"tsx": "^4.21.0",
+		"typescript": "^5.3.3",
+		"vitest": "^4.0.18"
+	},
+	"scripts": {
+		"build": "tsc",
+		"dev": "as-soon -w src pnpm build",
+		"cli": "tsx src/cli.ts",
+		"test": "vitest run",
+		"test:watch": "vitest"
+	}
+}
