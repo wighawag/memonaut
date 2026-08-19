@@ -1,6 +1,6 @@
 {
 	"name": "memonaut",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Index and search AI agent conversation transcripts (pi sessions and friends) from the CLI, from agents, and from your own code",
 	"license": "AGPL-3.0-only",
 	"repository": {
