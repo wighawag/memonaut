@@ -17,7 +17,7 @@ import {TIERS, type ChunkKind, type Tier} from './model.js';
 import {readRawEntry} from './pi-source.js';
 import {indexStats, readThread, resolveThread, search} from './search.js';
 
-const USAGE = `totalrecall — search your agent conversation transcripts
+const USAGE = `memonaut — search your agent conversation transcripts
 
 USAGE
   recall <command> [options]

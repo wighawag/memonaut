@@ -1,10 +1,10 @@
 ---
-name: totalrecall
-description: Search past AI conversation transcripts (previous sessions, across every project) for what was said, decided, tried or rejected. Use when the user refers to an earlier session ("what did we decide about X", "we discussed this before", "that thing we tried last month"), when you need context that predates the current conversation, when you are about to redo analysis that may already exist, or when asked to find or resume an old conversation. Works via the recall_search / recall_thread / recall_sql tools when the totalrecall pi package is loaded, or the `recall` CLI otherwise.
+name: memonaut
+description: Search past AI conversation transcripts (previous sessions, across every project) for what was said, decided, tried or rejected. Use when the user refers to an earlier session ("what did we decide about X", "we discussed this before", "that thing we tried last month"), when you need context that predates the current conversation, when you are about to redo analysis that may already exist, or when asked to find or resume an old conversation. Works via the recall_search / recall_thread / recall_sql tools when the memonaut pi package is loaded, or the `memonaut` (aka `recall`) CLI otherwise.
 license: AGPL-3.0-only
 ---
 
-# totalrecall
+# memonaut
 
 Past sessions with this user are indexed and searchable. The index covers **all projects**, not just the current one.
 

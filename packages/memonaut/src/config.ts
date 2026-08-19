@@ -41,13 +41,13 @@ function xdg(envVar: string, fallback: string): string {
 }
 
 export function defaultConfigDir(env = process.env): string {
-	if (env.TOTALRECALL_CONFIG_DIR) return env.TOTALRECALL_CONFIG_DIR;
-	return path.join(xdg('XDG_CONFIG_HOME', '.config'), 'totalrecall');
+	if (env.MEMONAUT_CONFIG_DIR) return env.MEMONAUT_CONFIG_DIR;
+	return path.join(xdg('XDG_CONFIG_HOME', '.config'), 'memonaut');
 }
 
 export function defaultDataDir(env = process.env): string {
-	if (env.TOTALRECALL_DATA_DIR) return env.TOTALRECALL_DATA_DIR;
-	return path.join(xdg('XDG_DATA_HOME', '.local/share'), 'totalrecall');
+	if (env.MEMONAUT_DATA_DIR) return env.MEMONAUT_DATA_DIR;
+	return path.join(xdg('XDG_DATA_HOME', '.local/share'), 'memonaut');
 }
 
 export function defaultSources(): SourceConfig[] {
@@ -103,7 +103,7 @@ export function loadConfig(env = process.env): Config {
 		toolArgsHeadBytes: (raw.toolArgsHeadBytes as number) ?? 2048,
 		configDir,
 		dataDir,
-		dbPath: env.TOTALRECALL_DB ?? path.join(dataDir, 'index.db'),
+		dbPath: env.MEMONAUT_DB ?? path.join(dataDir, 'index.db'),
 		configPath,
 		loaded,
 	};

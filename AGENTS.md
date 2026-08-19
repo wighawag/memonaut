@@ -1,4 +1,4 @@
-# totalrecall — Agent Guidelines
+# memonaut — Agent Guidelines
 
 ## Read this first
 
@@ -18,17 +18,17 @@
 
 ## Layout
 
-- `packages/totalrecall` — the library and the `recall` CLI. No runtime dependencies.
-- `packages/totalrecall-pi` — the pi extension (three read-only tools) and the skill. Depends on the core, never the other way round.
+- `packages/memonaut` — the library and the `recall` CLI. No runtime dependencies.
+- `packages/memonaut-pi` — the pi extension (three read-only tools) and the skill. Depends on the core, never the other way round.
 
-The tool layer lives in `packages/totalrecall-pi/src/queries.ts` and imports nothing from pi, so it stays testable on its own; `src/index.ts` is only the registration wrapper.
+The tool layer lives in `packages/memonaut-pi/src/queries.ts` and imports nothing from pi, so it stays testable on its own; `src/index.ts` is only the registration wrapper.
 
 ## Conventions
 
 - Tabs, single quotes, no bracket spacing (`.prettierrc`). Run `pnpm format` before finishing.
-- No runtime dependencies in `packages/totalrecall`. `node:sqlite` is built in; keep it that way unless there is a measured reason not to.
+- No runtime dependencies in `packages/memonaut`. `node:sqlite` is built in; keep it that way unless there is a measured reason not to.
 - Comments explain **why**, not what. If a line encodes a fact about the corpus, say the number.
-- Every behavioural change gets a test in `packages/totalrecall/test/`. The fork tests are the load-bearing ones.
+- Every behavioural change gets a test in `packages/memonaut/test/`. The fork tests are the load-bearing ones.
 
 ## Always create a changeset
 
@@ -42,7 +42,7 @@ Or write `.changeset/<random-name>.md` by hand:
 
 ```markdown
 ---
-'totalrecall': patch
+'memonaut': patch
 ---
 
 What changed and why.

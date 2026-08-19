@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {index, type Config} from 'totalrecall';
+import {index, type Config} from 'memonaut';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {runSearch, runSql, runThread} from '../src/queries.js';
 
@@ -58,7 +58,7 @@ function writeSession(
 }
 
 beforeEach(() => {
-	base = fs.mkdtempSync(path.join(os.tmpdir(), 'totalrecall-pi-test-'));
+	base = fs.mkdtempSync(path.join(os.tmpdir(), 'memonaut-pi-test-'));
 	const root = path.join(base, 'sessions');
 	fs.mkdirSync(root, {recursive: true});
 	config = {
@@ -175,7 +175,7 @@ describe('recall_thread', () => {
 	});
 
 	it('refuses a private thread by name rather than pretending it is missing', () => {
-		const {openDb} = require('totalrecall') as typeof import('totalrecall');
+		const {openDb} = require('memonaut') as typeof import('memonaut');
 		const db = openDb(config.dbPath, {readOnly: true});
 		const row = db
 			.prepare("SELECT id FROM file WHERE cwd = '/home/dev/vault'")

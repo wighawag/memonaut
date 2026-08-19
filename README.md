@@ -1,19 +1,21 @@
-# totalrecall
+# memonaut
 
 Index and search your AI agent conversation transcripts: from the CLI, from an agent, or from your own code.
 
-Agents write everything down and then forget it. The transcripts are sitting on your disk in a format nobody can grep usefully (2 GB of JSONL where the text a human actually wants is under 3% of the bytes). `totalrecall` turns them into a searchable index you can query in milliseconds, whether you are a human trying to find that conversation from six weeks ago, or an agent being asked "what did we decide about X".
+Agents write everything down and then forget it. The transcripts are sitting on your disk in a format nobody can grep usefully (2 GB of JSONL where the text a human actually wants is under 3% of the bytes). `memonaut` turns them into a searchable index you can query in milliseconds, whether you are a human trying to find that conversation from six weeks ago, or an agent being asked "what did we decide about X".
 
-No relation to Windows Recall: this only reads transcript files you already have on disk, indexes them locally, and talks to nothing.
+A memonaut is someone who goes voyaging through memory. Everything is local: it reads transcript files you already have on disk, indexes them into one SQLite file, and talks to nothing.
 
 ## Install
 
 ```sh
-pnpm add -g totalrecall
-recall config --init     # writes ~/.config/totalrecall/config.json
+pnpm add -g memonaut
+recall config --init     # writes ~/.config/memonaut/config.json
 recall index             # first build; ~40 s for a 2 GB corpus
 recall search "the thing you half remember"
 ```
+
+The CLI installs as both `memonaut` and the shorter `recall`; they are the same binary, and the examples here use `recall`.
 
 Requires Node 22.5+ (it uses the built-in `node:sqlite`, so there is no native module to compile).
 
@@ -32,7 +34,7 @@ Every query first runs a fast incremental catch-up (a few hundred ms on a warm c
 
 ## What makes it different from `grep`
 
-**Forks are first-class.** When you fork a session, the new file copies the entire shared prefix. Grep shows you the same conversation N times; a naive index either does the same or silently merges them. `totalrecall` stores shared entries **once** and then fans them back out: a match in shared history returns **every thread that inherited it**, most recently active first, so you can see which continuation you actually want.
+**Forks are first-class.** When you fork a session, the new file copies the entire shared prefix. Grep shows you the same conversation N times; a naive index either does the same or silently merges them. `memonaut` stores shared entries **once** and then fans them back out: a match in shared history returns **every thread that inherited it**, most recently active first, so you can see which continuation you actually want.
 
 ```
 agent-runner · user 2026-06-23 10:11
@@ -50,10 +52,10 @@ agent-runner · user 2026-06-23 10:11
 
 ## For agents: the pi package
 
-`totalrecall-pi` registers three read-only tools and ships a skill that teaches an agent when to reach for them.
+`memonaut-pi` registers three read-only tools and ships a skill that teaches an agent when to reach for them.
 
 ```sh
-pi install totalrecall-pi
+pi install memonaut-pi
 ```
 
 | Tool | Purpose |
@@ -64,11 +66,11 @@ pi install totalrecall-pi
 
 Scope is global on purpose: "what did we decide about X" usually means a decision taken in another repo on another day, so defaulting to the current project would make the tool useless for its main job.
 
-Transcripts matched by the config's `private` globs are **never** returned by these tools, and no tool parameter can override that. Output is capped (`TOTALRECALL_TOOL_MAX_CHARS`, default 6000) so one call cannot flood the context, and the index is caught up before a query at most once every 15 s (`TOTALRECALL_TOOL_SYNC_TTL_MS`).
+Transcripts matched by the config's `private` globs are **never** returned by these tools, and no tool parameter can override that. Output is capped (`MEMONAUT_TOOL_MAX_CHARS`, default 6000) so one call cannot flood the context, and the index is caught up before a query at most once every 15 s (`MEMONAUT_TOOL_SYNC_TTL_MS`).
 
 ## Configuration
 
-`~/.config/totalrecall/config.json` (or `$XDG_CONFIG_HOME`). The index lives at `~/.local/share/totalrecall/index.db` (or `$XDG_DATA_HOME`).
+`~/.config/memonaut/config.json` (or `$XDG_CONFIG_HOME`). The index lives at `~/.local/share/memonaut/index.db` (or `$XDG_DATA_HOME`).
 
 ```json
 {
@@ -85,7 +87,7 @@ Transcripts matched by the config's `private` globs are **never** returned by th
 - **`private`**: indexed, but excluded from results unless `--private` is passed. This is the boundary that stops an agent with search access from reading back conversations you would not hand it.
 - **`sources`**: multiple roots are supported; only the `pi` layout is implemented today.
 
-Environment overrides, mostly for tests: `TOTALRECALL_CONFIG_DIR`, `TOTALRECALL_DATA_DIR`, `TOTALRECALL_DB`.
+Environment overrides, mostly for tests: `MEMONAUT_CONFIG_DIR`, `MEMONAUT_DATA_DIR`, `MEMONAUT_DB`.
 
 ### Tiers
 

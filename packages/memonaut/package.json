@@ -1,17 +1,17 @@
 {
-	"name": "totalrecall",
+	"name": "memonaut",
 	"version": "0.0.0",
 	"description": "Index and search AI agent conversation transcripts (pi sessions and friends) from the CLI, from agents, and from your own code",
 	"license": "AGPL-3.0-only",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/wighawag/totalrecall.git",
-		"directory": "packages/totalrecall"
+		"url": "git+https://github.com/wighawag/memonaut.git",
+		"directory": "packages/memonaut"
 	},
 	"bugs": {
-		"url": "https://github.com/wighawag/totalrecall/issues"
+		"url": "https://github.com/wighawag/memonaut/issues"
 	},
-	"homepage": "https://github.com/wighawag/totalrecall#readme",
+	"homepage": "https://github.com/wighawag/memonaut#readme",
 	"keywords": [
 		"search",
 		"index",
@@ -34,6 +34,7 @@
 		}
 	},
 	"bin": {
+		"memonaut": "./dist/cli.js",
 		"recall": "./dist/cli.js"
 	},
 	"files": [

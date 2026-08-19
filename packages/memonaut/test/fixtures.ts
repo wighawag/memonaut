@@ -138,7 +138,7 @@ export interface Sandbox {
 }
 
 export function sandbox(overrides: Partial<Config> = {}): Sandbox {
-	const base = fs.mkdtempSync(path.join(os.tmpdir(), 'totalrecall-test-'));
+	const base = fs.mkdtempSync(path.join(os.tmpdir(), 'memonaut-test-'));
 	const root = path.join(base, 'sessions');
 	const dataDir = path.join(base, 'data');
 	fs.mkdirSync(root, {recursive: true});

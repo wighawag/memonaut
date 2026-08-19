@@ -11,7 +11,7 @@ import {
 	type ChunkKind,
 	type Config,
 	type SearchHit,
-} from 'totalrecall';
+} from 'memonaut';
 
 /**
  * Agent-facing query layer.
@@ -45,10 +45,9 @@ function options(
 	return {
 		maxChars:
 			opts.maxChars ??
-			Number(process.env.TOTALRECALL_TOOL_MAX_CHARS ?? DEFAULT_MAX_CHARS),
+			Number(process.env.MEMONAUT_TOOL_MAX_CHARS ?? DEFAULT_MAX_CHARS),
 		syncTtlMs:
-			opts.syncTtlMs ??
-			Number(process.env.TOTALRECALL_TOOL_SYNC_TTL_MS ?? 15_000),
+			opts.syncTtlMs ?? Number(process.env.MEMONAUT_TOOL_SYNC_TTL_MS ?? 15_000),
 		config,
 	};
 }
@@ -240,7 +239,7 @@ export function runThread(
 			// pretending it does not exist, so the user can lift it if they meant to.
 			return {
 				isError: true,
-				text: `Conversation ${params.ref} is marked private in the totalrecall config and is not readable by tools.`,
+				text: `Conversation ${params.ref} is marked private in the memonaut config and is not readable by tools.`,
 			};
 		}
 

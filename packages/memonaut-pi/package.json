@@ -1,17 +1,17 @@
 {
-	"name": "totalrecall-pi",
+	"name": "memonaut-pi",
 	"version": "0.0.0",
-	"description": "pi tool + skill for totalrecall: let the agent search past conversation transcripts",
+	"description": "pi tool + skill for memonaut: let the agent search past conversation transcripts",
 	"license": "AGPL-3.0-only",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/wighawag/totalrecall.git",
-		"directory": "packages/totalrecall-pi"
+		"url": "git+https://github.com/wighawag/memonaut.git",
+		"directory": "packages/memonaut-pi"
 	},
 	"bugs": {
-		"url": "https://github.com/wighawag/totalrecall/issues"
+		"url": "https://github.com/wighawag/memonaut/issues"
 	},
-	"homepage": "https://github.com/wighawag/totalrecall#readme",
+	"homepage": "https://github.com/wighawag/memonaut#readme",
 	"keywords": [
 		"pi-package",
 		"pi",
@@ -48,7 +48,7 @@
 		]
 	},
 	"dependencies": {
-		"totalrecall": "workspace:*"
+		"memonaut": "workspace:*"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",

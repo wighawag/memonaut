@@ -1,9 +1,9 @@
 ---
-'totalrecall-pi': minor
-'totalrecall': patch
+'memonaut-pi': minor
+'memonaut': patch
 ---
 
-Add the pi package: `recall_search`, `recall_thread` and `recall_sql` tools plus a `totalrecall` skill.
+Add the pi package: `recall_search`, `recall_thread` and `recall_sql` tools plus a `memonaut` skill.
 
 - Tools are global in scope by default (a question about a past decision usually points at another repo), read-only, output-capped so a single call cannot flood the context, and unable to return transcripts matched by the config's `private` globs.
 - The skill teaches the search-then-read loop, FTS5 query syntax, when to narrow, and how to handle a match that several forked threads carry.

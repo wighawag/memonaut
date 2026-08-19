@@ -1,4 +1,4 @@
-import {silenceSqliteWarning} from 'totalrecall';
+import {silenceSqliteWarning} from 'memonaut';
 import {Type} from 'typebox';
 import type {
 	ExtensionAPI,
@@ -7,7 +7,7 @@ import type {
 import {runSearch, runSql, runThread, type ToolOutcome} from './queries.js';
 
 /**
- * totalrecall as a pi extension: three read-only tools over the transcript index.
+ * memonaut as a pi extension: three read-only tools over the transcript index.
  *
  * Scope is GLOBAL by design. An agent asked "what did we decide about X" usually
  * means a decision taken in another repo on another day, so restricting to the

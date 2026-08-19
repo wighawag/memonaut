@@ -1,5 +1,5 @@
 ---
-'totalrecall': minor
+'memonaut': minor
 ---
 
 Initial implementation: fork-aware transcript indexing and search.
