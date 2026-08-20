@@ -1,5 +1,13 @@
 # memonaut-pi
 
+## 0.1.2
+
+### Patch Changes
+
+- 5d4389b: Add `recall skills [list|install]`, which copies the memonaut skill into `~/.agents/skills` (or `./.agents/skills` with `--project`) for agents that are not pi. The skill now has one home, `skills/` at the repo root, and both packages stage a copy beside `dist/` at build time, so `memonaut-pi`'s `pi.skills` entry and the new CLI command serve the same file.
+- Updated dependencies [5d4389b]
+  - memonaut@0.3.0
+
 ## 0.1.1
 
 ### Patch Changes
