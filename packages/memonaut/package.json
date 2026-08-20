@@ -39,7 +39,8 @@
 	},
 	"files": [
 		"dist",
-		"src"
+		"src",
+		"skills"
 	],
 	"engines": {
 		"node": ">=22.5.0"
@@ -53,7 +54,7 @@
 		"vitest": "^4.0.18"
 	},
 	"scripts": {
-		"build": "tsc",
+		"build": "rm -rf skills && cp -r ../../skills ./skills && tsc",
 		"dev": "as-soon -w src pnpm build",
 		"cli": "tsx src/cli.ts",
 		"test": "vitest run",

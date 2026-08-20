@@ -4,3 +4,7 @@
 # node modules
 node_modules/
 
+# the skill has one home, `skills/` at the repo root; each package stages a copy at build time
+# so that a published tarball (and pi's `./skills` entry) carries it beside dist/
+packages/*/skills/
+

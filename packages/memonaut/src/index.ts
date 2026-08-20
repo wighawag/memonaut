@@ -16,4 +16,5 @@ export {
 	ripgrepBinary,
 } from './ripgrep.js';
 export * from './format.js';
+export * from './skills.js';
 export {silenceSqliteWarning} from './quiet.js';

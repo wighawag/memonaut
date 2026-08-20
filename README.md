@@ -93,6 +93,18 @@ Transcripts matched by the config's `private` globs are **never** returned by th
 
 `--regex` is deliberately **not** exposed as a tool. It is slower and its output is unbounded by construction, which needs its own limits story rather than being bolted onto the capped tools.
 
+## For other agents: the skill
+
+pi loads the skill from the package above. Every other agent looks in `~/.agents/skills`, so the CLI installs it there:
+
+```sh
+recall skills            # list the skill and whether it is installed
+recall skills install    # copy it into ~/.agents/skills
+recall skills install --project   # or into ./.agents/skills, beside one repo
+```
+
+It is the same `SKILL.md` the pi package ships, and it covers the CLI path too, so an agent without the `recall_*` tools still knows to reach for `recall search`. It is copied, not symlinked, so it survives `node_modules` being deleted: re-run `install` after upgrading memonaut.
+
 ## Configuration
 
 `~/.config/memonaut/config.json` (or `$XDG_CONFIG_HOME`). The index lives at `~/.local/share/memonaut/index.db` (or `$XDG_DATA_HOME`).

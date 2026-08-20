@@ -22,6 +22,13 @@ import {
 	regexSearch,
 } from './regex.js';
 import {indexStats, readThread, resolveThread, search} from './search.js';
+import {
+	availableSkills,
+	destinationFor,
+	installSkills,
+	isInstalled,
+	type Scope,
+} from './skills.js';
 
 const USAGE = `memonaut — search your agent conversation transcripts
 
@@ -36,6 +43,7 @@ COMMANDS
   sql <query>            Run a read-only SQL query against the index
   stats                  Summarise what is indexed
   config                 Show config paths, or write a starter config
+  skills [install]       List or install the agent skill (into ~/.agents/skills)
 
 SEARCH OPTIONS
   --cwd <glob>           Filter by working directory (repeatable, globs, ~ ok)
@@ -79,6 +87,9 @@ QUERY SYNTAX
   The query is an FTS5 MATCH expression: bare words are ANDed, "quoted phrases"
   match in order, OR / NOT / NEAR(a b, 5) work, and trailing * is a prefix.
   If that fails to parse, the query is retried as quoted literal tokens.
+
+SKILLS OPTIONS
+  --project              Install into ./.agents/skills instead of ~/.agents/skills
 
 EXAMPLES
   recall search steering queue --project wherever --since 30d
@@ -575,6 +586,50 @@ function cmdConfig(argv: string[]): void {
 	);
 }
 
+/**
+ * `recall skills [list|install]`.
+ *
+ * Kept flag-light on purpose: the only real decision is user versus project scope.
+ */
+function cmdSkills(argv: string[]): void {
+	const scope: Scope = argv.includes('--project') ? 'project' : 'user';
+	const verb = argv.find((argument) => !argument.startsWith('-')) ?? 'list';
+	if (verb !== 'list' && verb !== 'install')
+		fail(`unknown skills command "${verb}". Try \`list\` or \`install\``);
+
+	const available = availableSkills();
+	if (available.length === 0) {
+		fail(
+			'no skills found beside this package. A published install carries them; a checkout keeps them at the repo root',
+		);
+	}
+
+	const style = makeStyle(colorsEnabled());
+	if (verb === 'list') {
+		process.stdout.write(tildify(destinationFor(scope)) + '\n\n');
+		for (const skill of available) {
+			const mark = isInstalled(skill, scope) ? 'installed' : 'not installed';
+			process.stdout.write(
+				`  ${style.bold(skill.name)}  ${style.dim(`(${mark})`)}\n    ${skill.description}\n\n`,
+			);
+		}
+		process.stdout.write('Run `recall skills install` to copy them in.\n');
+		return;
+	}
+
+	const installed = installSkills(scope);
+	for (const entry of installed) {
+		process.stdout.write(
+			`  ${entry.replaced ? 'replaced' : 'installed'}  ${tildify(entry.to)}\n`,
+		);
+	}
+	process.stdout.write(
+		style.dim(
+			`\n${installed.length} skill${installed.length === 1 ? '' : 's'} copied. They are copies, so re-run this after upgrading memonaut.\n`,
+		),
+	);
+}
+
 async function main(): Promise<void> {
 	const argv = process.argv.slice(2);
 	const command = argv[0];
@@ -593,6 +648,8 @@ async function main(): Promise<void> {
 			return cmdStats(rest);
 		case 'config':
 			return cmdConfig(rest);
+		case 'skills':
+			return cmdSkills(rest);
 		case '--version':
 		case '-v':
 			process.stdout.write(version() + '\n');
