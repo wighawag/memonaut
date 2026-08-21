@@ -1,3 +1,12 @@
+<div align="center">
+<a href="https://github.com/wighawag/memonaut#readme"><img alt="memonaut" src="https://raw.githubusercontent.com/wighawag/memonaut/main/media/preview.png" width="640" /></a>
+<hr/>
+
+<a href="https://npmjs.com/package/memonaut"><img alt="Version" src="https://img.shields.io/npm/v/memonaut" /></a>
+<a href="https://github.com/wighawag/memonaut/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/wighawag/memonaut" /></a>
+<a href="https://npmjs.com/package/memonaut"><img alt="Node Version" src="https://img.shields.io/node/v/memonaut" /></a>
+</div>
+
 # memonaut
 
 Index and search your AI agent conversation transcripts: from the CLI, from an agent, or from your own code.

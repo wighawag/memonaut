@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="icon-title">
+	<title id="icon-title">memonaut</title>
+
+	<!-- The favicon is NOT logo.svg. Two deliberate differences:
+	     1. The ghost bubbles are gone. They are what turns the mark into a scene,
+	        and a scene is what dies below about 32 px.
+	     2. It carries its own dark plate with light ink, because a transparent
+	        icon with dark ink disappears on a dark browser tab.
+	     The beam, the match and the lamp are byte-identical to logo.svg; build.sh
+	     fails if they ever drift apart. -->
+
+	<rect width="256" height="256" rx="48" fill="#12141a" />
+	<g transform="translate(18,18) scale(0.86)">
+		<path d="M52 48 L236 132 A202 202 0 0 1 128 236 Z" fill="#ffb020" />
+		<path d="M122 112 h50 a16 16 0 0 1 16 16 v24 a16 16 0 0 1 -16 16 h-22 l-24 22 v-22 h-4 a16 16 0 0 1 -16 -16 v-24 a16 16 0 0 1 16 -16 Z" fill="#eef1f6" />
+		<circle cx="52" cy="48" r="32" fill="#eef1f6" />
+		<circle cx="52" cy="48" r="14" fill="#ffb020" />
+	</g>
+</svg>

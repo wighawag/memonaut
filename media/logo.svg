@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="logo-title logo-desc" style="color: #0f172a">
+	<title id="logo-title">memonaut</title>
+	<desc id="logo-desc">A lamp sweeping a dark archive of conversations, with the one it found knocked out of the beam.</desc>
+
+	<!-- Ink is currentColor, so one file serves both themes: set `color` on the
+	     element (or inherit it) to flip between dark ink and light ink. The amber
+	     is fixed, and it is only ever the light and the thing the light found. -->
+
+	<!-- The beam. Opaque, never translucent: a translucent wedge over the dark
+	     card turns brown. Apex at the lamp centre (52,48), a 26 degree half-angle
+	     about the 45 degree axis, closed by an arc rather than a straight edge,
+	     which is what stops it reading as a cursor arrow. -->
+	<path d="M52 48 L236 132 A202 202 0 0 1 128 236 Z" fill="#ffb020" />
+
+	<!-- The archive the beam did not reach. -->
+	<g fill="none" stroke="currentColor" stroke-width="8" stroke-linejoin="round" opacity="0.22">
+		<path d="M186 16 h46 a12 12 0 0 1 12 12 v20 a12 12 0 0 1 -12 12 h-20 l-18 18 v-18 h-8 a12 12 0 0 1 -12 -12 v-20 a12 12 0 0 1 12 -12 Z" />
+		<path d="M16 172 h44 a12 12 0 0 1 12 12 v20 a12 12 0 0 1 -12 12 h-16 l-18 18 v-18 h-10 a12 12 0 0 1 -12 -12 v-20 a12 12 0 0 1 12 -12 Z" />
+	</g>
+
+	<!-- The match, knocked out of the light rather than drawn on top of it. Every
+	     corner of it sits inside the wedge, so nothing leaks onto the background
+	     and the mark is identical on white and on #12141a. -->
+	<path d="M122 112 h50 a16 16 0 0 1 16 16 v24 a16 16 0 0 1 -16 16 h-22 l-24 22 v-22 h-4 a16 16 0 0 1 -16 -16 v-24 a16 16 0 0 1 16 -16 Z" fill="currentColor" />
+
+	<!-- The lamp. -->
+	<circle cx="52" cy="48" r="32" fill="currentColor" />
+	<circle cx="52" cy="48" r="14" fill="#ffb020" />
+</svg>
