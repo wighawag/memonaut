@@ -1,2 +1,14 @@
 packages:
   - "packages/*"
+
+# pnpm 11 requires an explicit decision on install scripts. All four ship
+# prebuilt binaries or need nothing at run time, verified by loading each with
+# its script never having run, so none of them is allowed to execute code here.
+# `@google/genai` and `protobufjs` are dev-tree only: they arrive through
+# @earendil-works/pi-coding-agent, which memonaut-pi needs for TYPES alone.
+# If a platform ever lacks a prebuild, the failure is loud; flip that one entry.
+allowBuilds:
+  '@google/genai': false
+  '@parcel/watcher': false
+  esbuild: false
+  protobufjs: false
