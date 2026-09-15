@@ -38,9 +38,37 @@ recall search --regex 'ERR_[A-Z_]+' --since 30d       # exact, via ripgrep
 recall show 2585                       # print a thread by id
 recall sql "select project, count(*) n from file group by 1 order by n desc limit 10"
 recall stats
+recall status                          # how fresh the index is, and what is pending
 ```
 
-Every query first runs a fast incremental catch-up (a few hundred ms on a warm corpus), so you are never searching a stale index. `--no-sync` skips it.
+## Freshness: there is nothing to schedule
+
+Every query first runs an incremental catch-up, so you are never searching a stale index. `--no-sync` skips it. That catch-up is cheap because the index is a watermark per file: a transcript whose `(size, mtime)` still match is never even opened, and one that only grew is resumed from its stored byte offset.
+
+Measured on a 4,830-transcript corpus (617k entries):
+
+| | |
+|---|---|
+| first build, from nothing | 34.3 s |
+| catch-up, one transcript appended | 0.12 s |
+| catch-up, nothing changed | 0.11 s |
+| `recall status` (full freshness report) | 0.07 s |
+
+So a cron job buys you very little: correctness is already handled on the read path, and the only thing regular indexing saves is the parse cost of whatever accumulated, roughly 7 ms per changed transcript. What is handled instead:
+
+- **No index yet?** `recall search`, `recall show` and `recall sql` build one, once, and say so on stderr, as do the pi tools. You are never told to go and run a different command first. (`recall stats` and `recall status` describe the index itself, so they still report that there is none.)
+- **Running the pi extension?** It flushes the index when an agent goes idle (`agent_settled`) and when a session ends (`session_shutdown`), which is exactly when a transcript stops growing.
+- **Several agents at once?** Concurrent writers wait for each other (5 s busy timeout) instead of failing, and a catch-up that fails anyway still answers from what is indexed, with the staleness stated.
+
+`recall status` exists so you can see the lag rather than infer it:
+
+```
+up to date · last indexed 3m ago
+4830 indexed · 0 changed · 0 never seen · 0 gone · 4831 on disk
+tier default · db 612.8 MB
+```
+
+("on disk" counts every transcript found; "indexed" excludes the ones your `ignore` globs told it never to read.)
 
 ## What makes it different from `grep`
 

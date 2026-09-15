@@ -14,7 +14,7 @@
 6. **`ignore` and `private` are matched against the header `cwd`**, never against the mangled directory name, which is lossy.
 7. **The index is a derived cache.** No migrations: bump `SCHEMA_VERSION` and let it rebuild.
 8. **`private` transcripts are never returned by the pi tools**, and no tool parameter may override that. The CLI's `--private` is for the human at their own terminal.
-9. **Do not add a watcher daemon without new measurements.** The warm catch-up is ~120 ms; `docs/DESIGN.md` records what would actually justify a background process.
+9. **Do not add a watcher daemon, a cron job or a timer without new measurements.** Freshness is a read-path property: every query syncs before it answers, so a scheduler cannot make a result more correct, only pre-pay a ~7 ms-per-changed-file parse. The warm catch-up is ~120 ms; `docs/DESIGN.md` records what would actually justify a background process.
 
 ## Layout
 

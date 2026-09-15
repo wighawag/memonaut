@@ -12,6 +12,19 @@ export const SCHEMA_VERSION = 1;
 
 export type DB = DatabaseSync;
 
+/**
+ * How long a connection waits for a writer to finish before giving up.
+ *
+ * Several processes share this index by design: the human's CLI, a pi
+ * extension flushing on shutdown, and any number of concurrent agents, each of
+ * which syncs before it queries. Without a busy timeout SQLite returns
+ * SQLITE_BUSY on the FIRST contended write, which surfaces to an agent as a
+ * failed recall. A warm catch-up takes ~120 ms and a cold build ~35 s, so 5 s
+ * covers every realistic overlap except a first-ever build, which is exactly
+ * the case where failing fast and reporting it is the honest answer.
+ */
+const BUSY_TIMEOUT_MS = 5_000;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta(
   key TEXT PRIMARY KEY,
@@ -107,6 +120,15 @@ export interface OpenOptions {
 	readOnly?: boolean;
 	/** Throw instead of rebuilding when the schema version differs. */
 	noRebuild?: boolean;
+	/**
+	 * Leave `query_only` off on a read-only connection, so TEMP objects can be
+	 * created. The index file itself is still unwritable, because that comes
+	 * from opening it read-only, not from the pragma.
+	 *
+	 * This exists for one caller: the SQL tool shadows the real tables with temp
+	 * views so arbitrary queries cannot reach private transcripts.
+	 */
+	writableTemp?: boolean;
 }
 
 export function getMeta(db: DB, key: string): string | undefined {
@@ -133,13 +155,17 @@ export function openDb(dbPath: string, opts: OpenOptions = {}): DB {
 			throw new Error(`no index at ${dbPath}. Run \`recall index\` first.`);
 		}
 		const db = new DatabaseSync(dbPath, {readOnly: true});
-		db.exec('PRAGMA query_only = 1');
+		if (!opts.writableTemp) db.exec('PRAGMA query_only = 1');
+		// Readers do not block on writers under WAL, but they do contend with
+		// checkpointing, so the timeout matters here too.
+		db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
 		return db;
 	}
 
 	fs.mkdirSync(path.dirname(dbPath), {recursive: true});
 	const fresh = !fs.existsSync(dbPath);
 	const db = new DatabaseSync(dbPath);
+	db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
 	db.exec('PRAGMA journal_mode = WAL');
 	db.exec('PRAGMA synchronous = NORMAL');
 	db.exec('PRAGMA foreign_keys = OFF');

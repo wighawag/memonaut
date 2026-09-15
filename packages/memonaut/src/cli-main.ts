@@ -13,7 +13,7 @@ import {
 	tildify,
 	type Style,
 } from './format.js';
-import {index} from './indexer.js';
+import {freshness, index} from './indexer.js';
 import {TIERS, type ChunkKind, type SearchHit, type Tier} from './model.js';
 import {readRawEntry} from './pi-source.js';
 import {
@@ -40,8 +40,10 @@ COMMANDS
   search <query...>      Search transcripts, grouped by fork lineage
   search --regex <pat>   Exact regex search over the original transcripts
   show <ref>             Print a thread (file id, session uuid prefix, name or path)
+                         (show and sql sync first too; --no-sync skips it)
   sql <query>            Run a read-only SQL query against the index
   stats                  Summarise what is indexed
+  status                 How fresh the index is, and how much is pending
   config                 Show config paths, or write a starter config
   skills [install]       List or install the agent skill (into ~/.agents/skills)
 
@@ -160,15 +162,28 @@ function withTier(config: Config, tier: string | undefined): Config {
 	return {...config, tier: tier as Tier};
 }
 
-/** Cheap incremental catch-up so a query is never answered from a stale index. */
+/**
+ * Cheap incremental catch-up so a query is never answered from a stale index.
+ *
+ * A missing index builds itself here rather than failing. Telling somebody who
+ * just typed a search to go and type a different command first is a worse
+ * answer than taking ~35 s once and saying so.
+ */
 function sync(config: Config, quiet: boolean): void {
-	if (!fs.existsSync(config.dbPath)) {
-		fail(`no index at ${tildify(config.dbPath)}. Run \`recall index\` first.`);
+	// "Cold" is about whether a build has ever FINISHED, not whether a file is
+	// there: an interrupted first build leaves a file behind, and judging by
+	// existence alone would swallow the banner and hand the user a silent
+	// 35-second hang the second time too.
+	const cold = lastIndexedAt(config) === null;
+	if (cold && !quiet) {
+		process.stderr.write(
+			`recall: no index at ${tildify(config.dbPath)} yet, building it once (well under a minute)…\n`,
+		);
 	}
 	const stats = index({config, onProgress: () => {}});
 	if (!quiet && stats.filesIndexed > 0) {
 		process.stderr.write(
-			`recall: synced ${stats.filesIndexed} transcript(s) in ${stats.durationMs}ms\n`,
+			`recall: ${cold ? 'indexed' : 'synced'} ${stats.filesIndexed} transcript(s) in ${stats.durationMs}ms\n`,
 		);
 	}
 }
@@ -411,6 +426,7 @@ function cmdShow(argv: string[]): void {
 			limit: {type: 'string', default: '40'},
 			full: {type: 'boolean', default: false},
 			json: {type: 'boolean', default: false},
+			'no-sync': {type: 'boolean', default: false},
 		},
 		allowPositionals: true,
 	});
@@ -421,6 +437,10 @@ function cmdShow(argv: string[]): void {
 		);
 
 	const config = loadConfig();
+	// A thread can have grown since the search that found it, so this syncs too:
+	// "every query syncs before it answers" has to be true of all of them, or the
+	// sentence is not worth writing down.
+	if (!values['no-sync']) sync(config, Boolean(values.json));
 	const db = openDb(config.dbPath, {readOnly: true});
 	const thread = resolveThread(db, ref);
 	if (!thread) fail(`no thread matching "${ref}"`);
@@ -489,12 +509,14 @@ function cmdSql(argv: string[]): void {
 		options: {
 			json: {type: 'boolean', default: false},
 			limit: {type: 'string', default: '200'},
+			'no-sync': {type: 'boolean', default: false},
 		},
 		allowPositionals: true,
 	});
 	const sql = positionals.join(' ').trim();
 	if (!sql) fail('no SQL given');
 	const config = loadConfig();
+	if (!values['no-sync']) sync(config, Boolean(values.json));
 	const db = openDb(config.dbPath, {readOnly: true});
 	let rows: Array<Record<string, unknown>>;
 	try {
@@ -553,6 +575,85 @@ function cmdStats(argv: string[]): void {
 		].join('\n') + '\n',
 	);
 	db.close();
+}
+
+/** Epoch ms of the last COMPLETED catch-up, or null if one never finished. */
+function lastIndexedAt(config: Config): number | null {
+	if (!fs.existsSync(config.dbPath)) return null;
+	try {
+		const db = openDb(config.dbPath, {readOnly: true});
+		try {
+			const value = Number(getMeta(db, 'indexed_at') ?? NaN);
+			return Number.isFinite(value) ? value : null;
+		} finally {
+			db.close();
+		}
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * `recall status`: how far behind the index is, without touching it.
+ *
+ * Every read path syncs before it answers, so this is not what keeps results
+ * correct. It exists so a human (or a scheduler asking whether it is earning
+ * its keep) can see the lag, and tell "nothing to do" apart from "the next
+ * query pays for a month of catch-up".
+ */
+function cmdStatus(argv: string[]): void {
+	const {values} = parseArgs({
+		args: argv,
+		options: {json: {type: 'boolean', default: false}},
+		allowPositionals: false,
+	});
+	const config = loadConfig();
+	const report = freshness(config);
+	const pending = report.changed + report.unseen + report.vanished;
+	if (values.json) {
+		process.stdout.write(
+			JSON.stringify(
+				{
+					...report,
+					pending,
+					indexedAt: report.indexedAt
+						? new Date(report.indexedAt).toISOString()
+						: null,
+				},
+				null,
+				2,
+			) + '\n',
+		);
+		return;
+	}
+	const style = makeStyle(colorsEnabled());
+	if (!report.exists) {
+		process.stdout.write(
+			[
+				`${style.bold('no index yet')} at ${tildify(report.dbPath)}`,
+				`${report.transcriptsOnDisk} transcript(s) on disk waiting to be indexed`,
+				style.dim('Run `recall index`, or just search: any query builds it.'),
+			].join('\n') + '\n',
+		);
+		return;
+	}
+	const verdict =
+		pending === 0
+			? style.bold('up to date')
+			: style.bold(`${pending} transcript(s) pending`);
+	process.stdout.write(
+		[
+			`${verdict} · last indexed ${relativeTime(report.indexedAt ? new Date(report.indexedAt).toISOString() : null)}`,
+			`${report.transcriptsIndexed} indexed · ${report.changed} changed · ${report.unseen} never seen · ${report.vanished} gone · ${report.transcriptsOnDisk} on disk`,
+			`tier ${report.tier ?? '?'} · db ${(report.dbBytes / 1e6).toFixed(1)} MB`,
+			style.dim(tildify(report.dbPath)),
+			style.dim(
+				pending === 0
+					? 'Every search syncs first, so this is informational.'
+					: `Every search syncs first, so those ${pending} will be folded in by the next query.`,
+			),
+		].join('\n') + '\n',
+	);
 }
 
 function cmdConfig(argv: string[]): void {
@@ -646,6 +747,8 @@ async function main(): Promise<void> {
 			return cmdSql(rest);
 		case 'stats':
 			return cmdStats(rest);
+		case 'status':
+			return cmdStatus(rest);
 		case 'config':
 			return cmdConfig(rest);
 		case 'skills':

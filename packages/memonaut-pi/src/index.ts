@@ -4,7 +4,13 @@ import type {
 	ExtensionAPI,
 	ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
-import {runSearch, runSql, runThread, type ToolOutcome} from './queries.js';
+import {
+	flushIndex,
+	runSearch,
+	runSql,
+	runThread,
+	type ToolOutcome,
+} from './queries.js';
 
 /**
  * memonaut as a pi extension: three read-only tools over the transcript index.
@@ -28,6 +34,19 @@ function result(outcome: ToolOutcome) {
 }
 
 export default function extension(pi: ExtensionAPI): void {
+	// Keep the index warm at the two moments a transcript stops growing, which is
+	// what a cron job would otherwise be for. A warm catch-up is ~120 ms, it is
+	// TTL-debounced, it never builds from scratch (that would hang a quit for
+	// ~35 s) and it never throws, because the next query syncs anyway.
+	pi.on('agent_settled', () => {
+		flushIndex();
+	});
+	pi.on('session_shutdown', () => {
+		// The session file is final now, so the TTL is not worth respecting: this
+		// is the last chance to fold this conversation in before the process dies.
+		flushIndex({force: true});
+	});
+
 	pi.registerTool({
 		name: 'recall_search',
 		label: 'Recall Search',
@@ -139,8 +158,11 @@ export default function extension(pi: ExtensionAPI): void {
 			'aggregates rather than searches ("which projects did I work on in July", "how many sessions ' +
 			'mention this tool", "when did this conversation start"). Tables: file(id, path, cwd, project, ' +
 			'name, parent_id, lineage_id, private, started, last_activity, entry_count), entry(id, lineage_id, ' +
-			'entry_key, role, tool, ts), membership(entry_id, file_id, seq), chunk(entry_id, kind, text), and ' +
-			'the FTS index chunk_fts. Prefer recall_search for anything that is really a text search.',
+			'entry_key, role, tool, ts), membership(entry_id, file_id, seq), chunk(entry_id, kind, text). ' +
+			'Transcripts the user marked private are filtered out of all four, so counts here are counts of ' +
+			'what you are allowed to see. Schema-qualified names (main.file) and ATTACH are refused because ' +
+			'they would bypass that filter. Prefer recall_search for anything that is really a text search; ' +
+			'the chunk_fts index is not queryable here.',
 		promptSnippet: 'Run a read-only SQL aggregate over the conversation index',
 		promptGuidelines: [
 			'Use recall_sql for counting and grouping questions about past sessions, and recall_search for finding what was said.',

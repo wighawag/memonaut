@@ -102,7 +102,20 @@ Where a background process would genuinely earn its place, and does not exist ye
 - **Push.** A long-lived consumer (a web UI with live search) wants to be told the index changed rather than polling. That is a subscription concern, not an indexing one.
 - **A much larger corpus.** The scan is linear; at 40,000 files the stat pass alone is ~200 ms and the arithmetic changes.
 
-The cheaper 80% is already available without any daemon: the pi extension can flush on `session_shutdown` / `agent_settled`, which keeps the index warm at the exact moments it goes stale, with no process to supervise.
+The cheaper 80% is already available without any daemon, and is now implemented: the pi extension flushes on `agent_settled` and `session_shutdown`, which keeps the index warm at the exact moments a transcript stops growing, with no process to supervise. The shutdown flush ignores the TTL (last chance before the process dies); neither ever builds from scratch, because a cold build would hang a quit for ~35 s.
+
+## Why there is no scheduled indexing either
+
+The same arithmetic rules out a cron job or systemd timer, for a reason worth stating separately: **freshness is a read-path property here, not a scheduling one.** Every query syncs before it answers, so a timer cannot make a result more correct, it can only pre-pay the parse cost of whatever accumulated. Measured on this corpus that cost is ~7 ms per changed transcript, against ~50 transcripts changed per day, i.e. a third of a second after a day of neglect.
+
+What was actually failing was never staleness:
+
+- **No index at all.** The first query now builds one inline, once, and says so, instead of returning an error that asks a human to run a different command. A build that cannot even create the file (unwritable data directory) is remembered per process rather than retried on every tool call in the turn; a build that dies partway is retried, which is right, because it resumes from its watermarks.
+- **Concurrent writers.** Several agents, the CLI and the shutdown flush share one index. Without `busy_timeout` SQLite fails on the first contended write, and the tool layer reported that as "no index exists", which is both wrong and unfixable by the user. Connections now wait 5 s, and a catch-up that fails anyway falls through to answering from the existing index with the staleness stated: a slightly old answer beats no answer.
+
+`recall status` (and `freshness()` behind it) reports the lag without touching the index: a stat pass plus a header read for files the index has never seen, since whether a new transcript is ignored can only be decided from its header `cwd`. It costs ~70 ms on 4,831 files. If a scheduler is ever added, this is the number that would have to justify it.
+
+The time budget on a flush bounds the **ingest loop**, not the whole run: the ~120 ms scan ahead of it always happens. A full rebuild under a budget is refused rather than truncated, because a rebuild deletes every chunk, entry and membership before it reads a byte, and a truncated one would leave an index that later queries answer from as though it were complete. That case is reachable without anyone asking for it, since a tier change forces a rebuild. A truncated run also withholds `indexed_at`, which is what the sync TTL reads, so the next query cannot skip a catch-up that is still owed.
 
 ## Ranking
 
@@ -150,6 +163,18 @@ The main reason to reach for the exact path is that it can match text the index 
 | `structure` | in the JSON scaffolding: a key, an id, an escape | *matched the transcript JSON, not the message text* |
 
 The third case is why this is three-valued and not a `beyondIndex` boolean. A pattern like `"timestamp":` is in no chunk, so a two-way test calls it "not indexed" and slanders an entry whose text is indexed perfectly well. A label that fires on scaffolding means nothing when it fires on tool output, and the label is the whole honesty claim. A `structure` hit also carries no `kind`, because none of them is true, so a `--kind` filter excludes it rather than guessing.
+
+## The private boundary, and arbitrary SQL
+
+`private` transcripts are indexed for the user and never returned by a pi tool. `recall_search` passes `includePrivate: false` into `visibleSets()`, which decides visibility per FILE (a lineage can in principle span working directories), and `recall_thread` refuses a private thread by name rather than pretending it is missing.
+
+`recall_sql` is the awkward one, because the whole point of it is arbitrary SQL, and `SELECT text FROM chunk` walks straight past any filter expressed in another query. It is handled by **shadowing**: SQLite resolves an unqualified table name in the TEMP schema first, so temp views called `file`, `entry`, `membership` and `chunk` are what an agent's query actually reads, while the real tables remain only under `main.`. The documented schema is therefore unchanged, which matters because the alternative (`file_public` and friends) has to be taught to every caller and is silently wrong the moment someone forgets the suffix.
+
+Three things are refused outright rather than filtered, because they route around name resolution: a schema qualifier (`main.file`), `ATTACH`, and `chunk_fts`, which cannot be shadowed by a view that still supports MATCH. Comments and string literals are stripped before that check, so a query merely mentioning `main.file` inside a `LIKE` still runs.
+
+The views are only created when the index actually holds a private transcript, so the common case costs nothing. When they exist, a full `COUNT(*) FROM entry` goes from 343 ms to 812 ms on a 617k-entry index, and `COUNT(*) FROM chunk` from 99 ms to 191 ms; the join is cheap because it hits `entry.id`. An index on `entry.first_file` would flatten that, and is not worth a schema bump (hence a full rebuild for everyone) to speed up unfiltered aggregates for the subset of users who mark anything private.
+
+This requires opening the index read-only but WITHOUT `PRAGMA query_only`, which refuses temp writes as well. Read-only is what makes the index unwritable; `query_only` was belt and braces, and it is the belt that has to come off. `INSERT INTO main.meta` still fails with "attempt to write a readonly database".
 
 ## Rejected alternatives
 

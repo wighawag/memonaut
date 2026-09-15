@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {index, type Config} from 'memonaut';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {runSearch, runSql, runThread} from '../src/queries.js';
+import {flushIndex, runSearch, runSql, runThread} from '../src/queries.js';
 
 /**
  * The tool layer is what an agent sees, so these tests pin the two things that
@@ -195,6 +195,163 @@ describe('recall_thread', () => {
 	});
 });
 
+describe('a cold start', () => {
+	/** A config pointing at the same transcripts but at an index that does not exist. */
+	function coldConfig(): Config {
+		const dataDir = path.join(
+			base,
+			'cold-' + Math.random().toString(36).slice(2),
+		);
+		return {...config, dataDir, dbPath: path.join(dataDir, 'index.db')};
+	}
+
+	it('builds the index inline rather than telling the agent to go away', () => {
+		const cold = coldConfig();
+		expect(fs.existsSync(cold.dbPath)).toBe(false);
+
+		const out = runSearch({query: '"shared entries once"'}, {config: cold});
+		expect(out.isError).toBeUndefined();
+		expect(fs.existsSync(cold.dbPath)).toBe(true);
+		// The agent must be able to tell the user why the first call was slow.
+		expect(out.text).toContain('no index existed');
+		expect(out.text).toContain('shared entries once');
+		expect((out.details as {built?: boolean}).built).toBe(true);
+
+		// And the note is a one-off, not a permanent banner.
+		const again = runSearch({query: '"shared entries once"'}, {config: cold});
+		expect(again.text).not.toContain('no index existed');
+	});
+
+	it('still refuses, with instructions, when auto-building is off', () => {
+		const out = runSearch(
+			{query: 'shared'},
+			{config: coldConfig(), autoBuild: false},
+		);
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain('recall index');
+	});
+
+	it('covers recall_sql too, which an agent can reach first', () => {
+		const cold = coldConfig();
+		const out = runSql('SELECT COUNT(*) n FROM file', {config: cold});
+		expect(out.isError).toBeUndefined();
+		expect(fs.existsSync(cold.dbPath)).toBe(true);
+	});
+});
+
+describe('a catch-up that fails', () => {
+	const root = process.getuid?.() === 0;
+
+	it.skipIf(root)(
+		'answers from what is indexed and flags the staleness, rather than erroring',
+		() => {
+			// An unwritable index stands in for the real case: another process holding
+			// the write lock for longer than the busy timeout. Either way the index is
+			// readable, and a slightly old answer beats no answer at all.
+			fs.chmodSync(config.dbPath, 0o444);
+			try {
+				const out = runSearch(
+					{query: '"shared entries once"'},
+					{config, syncTtlMs: 0},
+				);
+				expect(out.isError).toBeUndefined();
+				expect(out.text).toContain('shared entries once');
+				expect(out.text).toContain('could not be updated');
+				// The staleness must be READ from the watermark, not asserted: this
+				// index did finish a build, so the note says when.
+				expect(out.text).toContain('last brought up to date');
+				expect(out.text).not.toContain('INCOMPLETE');
+				const details = out.details as {
+					syncError?: string;
+					indexedAt?: string | null;
+				};
+				expect(details.syncError).toBeTruthy();
+				expect(details.indexedAt).toBeTruthy();
+			} finally {
+				fs.chmodSync(config.dbPath, 0o600);
+			}
+		},
+	);
+
+	it.skipIf(root)(
+		'says the index is INCOMPLETE when no build ever finished, instead of guessing minutes',
+		() => {
+			// A cold build killed partway leaves a file that exists and a watermark
+			// that was never written. Claiming "missing the last few minutes" there
+			// would turn a mostly-empty index into a confident "never discussed".
+			const {openDb} = require('memonaut') as typeof import('memonaut');
+			const db = openDb(config.dbPath);
+			db.prepare("DELETE FROM meta WHERE key = 'indexed_at'").run();
+			db.close();
+
+			fs.chmodSync(config.dbPath, 0o444);
+			try {
+				const out = runSearch(
+					{query: '"shared entries once"'},
+					{config, syncTtlMs: 0},
+				);
+				expect(out.isError).toBeUndefined();
+				expect(out.text).toContain('INCOMPLETE');
+				expect(out.text).toContain('"unknown"');
+				expect(
+					(out.details as {indexedAt?: string | null}).indexedAt,
+				).toBeNull();
+			} finally {
+				fs.chmodSync(config.dbPath, 0o600);
+			}
+		},
+	);
+
+	it('returns an outcome, never an exception, when the index cannot be opened', () => {
+		// `ready()` only proves the file existed a moment ago. A corrupt or
+		// truncated file must still come back as a tool result with instructions.
+		const dataDir = path.join(base, 'corrupt');
+		fs.mkdirSync(dataDir, {recursive: true});
+		const dbPath = path.join(dataDir, 'index.db');
+		fs.writeFileSync(dbPath, 'this is not a sqlite database at all');
+		const broken = {...config, dataDir, dbPath};
+
+		for (const out of [
+			runSearch({query: 'shared'}, {config: broken}),
+			runThread({ref: '1'}, {config: broken}),
+			runSql('SELECT 1', {config: broken}),
+		]) {
+			expect(out.isError).toBe(true);
+			expect(out.text).toContain('recall index --full');
+		}
+	});
+});
+
+describe('flushIndex', () => {
+	it('folds in an appended transcript without any query happening', () => {
+		const root = path.join(base, 'sessions');
+		writeSession(root, {
+			uuid: 'dddddddd-dddd-7ddd-8ddd-dddddddddddd',
+			cwd: '/home/dev/openwork',
+			started: '2026-03-09T10:00:00.000Z',
+			entries: [
+				{
+					id: 'la000001',
+					text: 'written after the index was built',
+					ts: '2026-03-09T10:00:00.000Z',
+				},
+			],
+		});
+
+		expect(flushIndex({config, force: true})).toBe(true);
+		// No sync on the read path here: the flush is what made this findable.
+		const out = runSearch({query: '"after the index was built"'}, {config});
+		expect(out.text).toContain('after the index was built');
+	});
+
+	it('never throws and never builds, so a session can quit through it', () => {
+		const dataDir = path.join(base, 'never-built');
+		const cold = {...config, dataDir, dbPath: path.join(dataDir, 'index.db')};
+		expect(flushIndex({config: cold, force: true})).toBe(false);
+		expect(fs.existsSync(cold.dbPath)).toBe(false);
+	});
+});
+
 describe('recall_sql', () => {
 	it('answers aggregates', () => {
 		const out = runSql(
@@ -208,6 +365,108 @@ describe('recall_sql', () => {
 		const out = runSql('SELECT * FROM nope', {config});
 		expect(out.isError).toBe(true);
 		expect(out.text).toContain('membership(entry_id, file_id, seq)');
+	});
+
+	/**
+	 * Invariant 8 is absolute and says no TOOL may return a private transcript.
+	 * Arbitrary SQL is the one tool that could walk straight past the filters in
+	 * search(), so each of these is a way somebody would actually try.
+	 */
+	describe('the private boundary', () => {
+		it('hides private rows from a plain select', () => {
+			// Non-vacuity check first: the private transcript IS indexed, with its
+			// content, so these tests are exercising the filter and not an empty DB.
+			const {openDb} = require('memonaut') as typeof import('memonaut');
+			const db = openDb(config.dbPath, {readOnly: true});
+			try {
+				const row = db
+					.prepare(
+						"SELECT COUNT(*) n FROM chunk WHERE text LIKE '%secret plan%'",
+					)
+					.get() as unknown as {n: number};
+				expect(Number(row.n)).toBeGreaterThan(0);
+			} finally {
+				db.close();
+			}
+
+			const out = runSql('SELECT cwd FROM file', {config});
+			expect(out.text).not.toContain('vault');
+			expect(out.text).toContain('openwork');
+		});
+
+		it('hides private content, which is the part that actually matters', () => {
+			const out = runSql("SELECT text FROM chunk WHERE text LIKE '%secret%'", {
+				config,
+			});
+			expect(out.text).not.toContain('secret plan');
+			expect(out.text).toContain('no rows');
+		});
+
+		it('hides private entries and memberships too, not just the file row', () => {
+			const entries = runSql(
+				'SELECT COUNT(*) n FROM entry WHERE first_file IN (SELECT id FROM file)',
+				{config},
+			);
+			expect(entries.isError).toBeUndefined();
+			const all = runSql('SELECT COUNT(*) n FROM entry', {config});
+			expect(all.text).toBe(entries.text);
+			const memberships = runSql(
+				'SELECT COUNT(*) n FROM membership WHERE file_id NOT IN (SELECT id FROM file)',
+				{config},
+			);
+			expect(memberships.text).toContain('"n":0');
+		});
+
+		it('does not leak the COUNT of private conversations', () => {
+			const out = runSql('SELECT COUNT(*) n FROM file', {config});
+			// Three transcripts exist; one is private.
+			expect(out.text).toContain('"n":2');
+		});
+
+		it('refuses a schema qualifier, which would reach the real table', () => {
+			for (const sql of [
+				'SELECT cwd FROM main.file',
+				'SELECT cwd FROM "main"."file"',
+				'SELECT cwd FROM MAIN . file',
+			]) {
+				const out = runSql(sql, {config});
+				expect(out.isError).toBe(true);
+				expect(out.text).toContain('private');
+				expect(out.text).not.toContain('vault');
+			}
+		});
+
+		it('refuses ATTACH and chunk_fts', () => {
+			expect(runSql("ATTACH '/tmp/x.db' AS x", {config}).isError).toBe(true);
+			expect(
+				runSql("SELECT * FROM chunk_fts WHERE text MATCH 'secret'", {config})
+					.isError,
+			).toBe(true);
+		});
+
+		it('is not fooled by a comment or a string literal mentioning main.', () => {
+			// The refusal strips comments and literals first, so these are ordinary
+			// queries and must still work.
+			const out = runSql(
+				"SELECT COUNT(*) n FROM file WHERE cwd LIKE '%main.file%' -- main.file",
+				{config},
+			);
+			expect(out.isError).toBeUndefined();
+		});
+
+		it('still cannot write, now that query_only is off for this path', () => {
+			expect(
+				runSql("INSERT INTO main.meta(key, value) VALUES ('x','y')", {config})
+					.isError,
+			).toBe(true);
+			expect(runSql('DELETE FROM file', {config}).isError).toBe(true);
+		});
+
+		it('does not say how many conversations it did not search', () => {
+			const out = runSearch({query: '"nothing like this exists"'}, {config});
+			// Two visible of three indexed: the private one is not in the count.
+			expect(out.text).toContain('Searched 2 conversations');
+		});
 	});
 
 	it('cannot write', () => {
