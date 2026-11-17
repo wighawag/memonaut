@@ -1,9 +1,6 @@
 import {silenceSqliteWarning} from 'memonaut';
 import {Type} from 'typebox';
-import type {
-	ExtensionAPI,
-	ToolDefinition,
-} from '@earendil-works/pi-coding-agent';
+import type {ExtensionAPI} from '@earendil-works/pi-coding-agent';
 import {
 	flushIndex,
 	runSearch,
@@ -111,12 +108,10 @@ export default function extension(pi: ExtensionAPI): void {
 				}),
 			),
 		}),
-		async execute(_toolCallId: string, params: Record<string, unknown>) {
-			return result(
-				runSearch(params as unknown as Parameters<typeof runSearch>[0]),
-			);
+		async execute(_toolCallId, params) {
+			return result(runSearch(params));
 		},
-	} as unknown as ToolDefinition);
+	});
 
 	pi.registerTool({
 		name: 'recall_thread',
@@ -143,12 +138,10 @@ export default function extension(pi: ExtensionAPI): void {
 				Type.Number({description: 'Entries to return, 1-200 (default 30).'}),
 			),
 		}),
-		async execute(_toolCallId: string, params: Record<string, unknown>) {
-			return result(
-				runThread(params as unknown as Parameters<typeof runThread>[0]),
-			);
+		async execute(_toolCallId, params) {
+			return result(runThread(params));
 		},
-	} as unknown as ToolDefinition);
+	});
 
 	pi.registerTool({
 		name: 'recall_sql',
@@ -172,8 +165,11 @@ export default function extension(pi: ExtensionAPI): void {
 				description: 'A single read-only SELECT. Always include a LIMIT.',
 			}),
 		}),
-		async execute(_toolCallId: string, params: Record<string, unknown>) {
-			return result(runSql(String((params as {sql?: string}).sql ?? '')));
+		async execute(_toolCallId, params) {
+			// pi validates against the schema first, so this is belt-and-braces: a
+			// missing `sql` would otherwise throw from `sqlRefusal`, outside the try
+			// in runSql, instead of coming back as an error result.
+			return result(runSql(String(params.sql ?? '')));
 		},
-	} as unknown as ToolDefinition);
+	});
 }

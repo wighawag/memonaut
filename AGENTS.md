@@ -26,6 +26,7 @@ The tool layer lives in `packages/memonaut-pi/src/queries.ts` and imports nothin
 ## Conventions
 
 - Tabs, single quotes, no bracket spacing (`.prettierrc`). Run `pnpm format` before finishing.
+- In `packages/memonaut-pi`, the `typebox` devDependency is pinned to the exact version the `@earendil-works/pi-coding-agent` devDependency depends on (read it from that pi's `package.json`). Bump the two together: a mismatch installs a second typebox, and its `TSchema` no longer type-checks against pi's `registerTool`.
 - No runtime dependencies in `packages/memonaut`. `node:sqlite` is built in; keep it that way unless there is a measured reason not to.
 - Comments explain **why**, not what. If a line encodes a fact about the corpus, say the number.
 - Every behavioural change gets a test in `packages/memonaut/test/`. The fork tests are the load-bearing ones.
