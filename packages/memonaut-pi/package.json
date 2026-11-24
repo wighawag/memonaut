@@ -1,6 +1,6 @@
 {
 	"name": "memonaut-pi",
-	"version": "0.2.1",
+	"version": "0.3.0",
 	"description": "pi tool + skill for memonaut: let the agent search past conversation transcripts",
 	"license": "AGPL-3.0-only",
 	"repository": {
