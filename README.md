@@ -88,6 +88,8 @@ agent-runner · user 2026-06-23 10:11
 
 **Ranking is not just bm25.** Hits are weighted by kind (a session name or something you typed outranks a thinking block or a tool argument), nudged gently by recency, and grouped by fork lineage so one chatty conversation cannot own the page.
 
+**Or newest first.** `--order recent` (`order: 'recent'` in the library and in `recall_search`) orders by when the matching message was written, before the limit is applied, so the most recent mention is at the top even when older conversations match it more densely. Each fork lineage is represented by its newest match, and the limit still counts distinct conversations, so one busy session repeating a word cannot crowd out the rest. `--since` / `--until` and the privacy rules apply as usual.
+
 **And when you do want grep, `--regex` is grep done properly.** See below: same filters, same fork-aware output, and it still never opens a transcript you told it to ignore.
 
 ## Exact search: `--regex`
@@ -120,7 +122,7 @@ pi install memonaut-pi
 
 | Tool | Purpose |
 |---|---|
-| `recall_search` | Find past discussion (full-text). Global by default; `project`, `cwd`, `role`, `tool`, `since` narrow it. |
+| `recall_search` | Find past discussion (full-text). Global by default; `project`, `cwd`, `role`, `tool`, `since` narrow it, `order: "recent"` puts the newest mention first. |
 | `recall_thread` | Read one conversation in order, paginated, with inherited entries marked. |
 | `recall_sql` | Read-only SQL for aggregates ("which projects did I touch in July"). |
 

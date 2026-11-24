@@ -164,6 +164,30 @@ describe('recall_search', () => {
 	});
 });
 
+describe('recall_search order', () => {
+	it('answers newest mention first with order "recent"', () => {
+		const out = runSearch({query: 'tail', order: 'recent'}, {config});
+		expect(out.isError).toBeUndefined();
+		expect(out.text).toContain('newest first');
+		const details = out.details as {order: string; hits: Array<{ts: string}>};
+		expect(details.order).toBe('recent');
+		// Parent and fork are one lineage: its newest match represents it.
+		expect(details.hits.map((h) => h.ts)).toEqual(['2026-03-05T10:30:00.000Z']);
+		expect(out.text).toContain('1 further match(es)');
+	});
+
+	it('refuses an unknown order rather than silently ranking by relevance', () => {
+		const out = runSearch({query: 'tail', order: 'newest'}, {config});
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain('relevance');
+	});
+
+	it('still hides private conversations under order "recent"', () => {
+		const out = runSearch({query: 'shared', order: 'recent'}, {config});
+		expect(out.text).not.toContain('secret');
+	});
+});
+
 describe('recall_thread', () => {
 	it('reads a thread and marks inherited entries', () => {
 		const found = runSearch({query: '"fork tail"'}, {config});

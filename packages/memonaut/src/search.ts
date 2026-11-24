@@ -39,13 +39,31 @@ export interface SearchQuery {
 	noRecency?: boolean;
 	/** Pass the query to FTS5 verbatim, never fall back to quoting. */
 	raw?: boolean;
+	/**
+	 * How hits are ordered BEFORE `limit` is applied. Default `relevance`.
+	 *
+	 * `recent` orders by the matched entry's own `ts`, newest first (null `ts`
+	 * last), and represents each lineage by its NEWEST matching entry rather than
+	 * its best-scoring one. `score` is still filled in (the same bm25 x kind x
+	 * recency formula, for that newest chunk) but is informative only: it plays
+	 * no part in the order. `noRecency` affects that score and nothing else.
+	 */
+	order?: SearchOrder;
 }
+
+export type SearchOrder = 'relevance' | 'recent';
+
+export const SEARCH_ORDERS: readonly SearchOrder[] = ['relevance', 'recent'];
 
 export interface SearchOutcome {
 	hits: SearchHit[];
 	/** The MATCH expression actually used, after any quoting fallback. */
 	usedQuery: string;
-	/** Total groups found before `limit` was applied. */
+	/**
+	 * Total groups found before `limit` was applied. Under `relevance` it counts
+	 * the groups in the over-fetched window, so it is a lower bound; under
+	 * `recent` every match is grouped, so it is exact (as on the regex path).
+	 */
 	scanned: number;
 	quotedFallback: boolean;
 }
@@ -180,6 +198,52 @@ export function search(
 		args.push(...ids);
 	}
 
+	const ordering = query.order ?? 'relevance';
+	if (!SEARCH_ORDERS.includes(ordering))
+		throw new Error(
+			`unknown search order "${String(ordering)}": expected ${SEARCH_ORDERS.join(' or ')}`,
+		);
+
+	// Runs a MATCH statement, retrying once as quoted literal tokens when FTS5
+	// cannot parse the query. Both orderings go through here so they agree on
+	// `usedQuery` and `quotedFallback`.
+	let usedQuery = query.text;
+	let quotedFallback = false;
+	const runMatch = <T>(sql: string, tail: unknown[]): T[] => {
+		const run = (): T[] =>
+			db
+				.prepare(sql)
+				.all(usedQuery, ...(args as never[]), ...(tail as never[])) as T[];
+		try {
+			return run();
+		} catch (err) {
+			if (query.raw)
+				throw new Error(`invalid FTS5 query: ${(err as Error).message}`);
+			usedQuery = quoteQuery(query.text);
+			quotedFallback = true;
+			if (!usedQuery) throw new Error('empty query');
+			return run();
+		}
+	};
+
+	const memberStmt = db.prepare(
+		'SELECT file_id, seq FROM membership WHERE entry_id = ?',
+	);
+
+	if (ordering === 'recent')
+		return searchRecent(db, query, now, {
+			clauses,
+			runMatch,
+			memberStmt,
+			files,
+			visibleFiles,
+			visibleLineages,
+			limit,
+			threadLimit,
+			usedQuery: () => usedQuery,
+			quotedFallback: () => quotedFallback,
+		});
+
 	// Over-fetch: grouping by lineage and re-weighting by kind both collapse rows.
 	const fetch = Math.min(2000, Math.max(200, limit * 20));
 
@@ -196,37 +260,14 @@ export function search(
     LIMIT ?
   `;
 
-	let usedQuery = query.text;
-	let quotedFallback = false;
-	let rows: RawHit[];
-	try {
-		rows = db
-			.prepare(sql)
-			.all(usedQuery, ...(args as never[]), fetch) as unknown as RawHit[];
-	} catch (err) {
-		if (query.raw)
-			throw new Error(`invalid FTS5 query: ${(err as Error).message}`);
-		usedQuery = quoteQuery(query.text);
-		quotedFallback = true;
-		if (!usedQuery) throw new Error('empty query');
-		rows = db
-			.prepare(sql)
-			.all(usedQuery, ...(args as never[]), fetch) as unknown as RawHit[];
-	}
-
-	const memberStmt = db.prepare(
-		'SELECT file_id, seq FROM membership WHERE entry_id = ?',
-	);
+	const rows = runMatch<RawHit>(sql, [fetch]);
 
 	const groups = new Map<number, SearchHit>();
-	const order: number[] = [];
+	// Lineages in first-seen order; not to be confused with `query.order`.
+	const groupOrder: number[] = [];
 	for (const row of rows) {
 		const kind = row.kind;
-		const weight = KIND_WEIGHT[kind] ?? 1;
-		const score =
-			-Number(row.bm) *
-			weight *
-			(query.noRecency ? 1 : recencyBoost(row.ts, now));
+		const score = scoreOf(row, query, now);
 
 		const lineageId = Number(row.lineage_id);
 		const existing = groups.get(lineageId);
@@ -263,10 +304,10 @@ export function search(
 		);
 		if (!hit) continue;
 		groups.set(lineageId, hit);
-		order.push(lineageId);
+		groupOrder.push(lineageId);
 	}
 
-	const hits = order
+	const hits = groupOrder
 		.map((id) => groups.get(id))
 		.filter((h): h is SearchHit => Boolean(h))
 		.sort((a, b) => b.score - a.score);
@@ -276,6 +317,141 @@ export function search(
 		usedQuery,
 		scanned: hits.length,
 		quotedFallback,
+	};
+}
+
+function scoreOf(
+	row: Pick<RawHit, 'kind' | 'bm' | 'ts'>,
+	query: SearchQuery,
+	now: number,
+): number {
+	const weight = KIND_WEIGHT[row.kind] ?? 1;
+	return (
+		-Number(row.bm) * weight * (query.noRecency ? 1 : recencyBoost(row.ts, now))
+	);
+}
+
+interface RecentContext {
+	clauses: string[];
+	runMatch: <T>(sql: string, tail: unknown[]) => T[];
+	memberStmt: ReturnType<DB['prepare']>;
+	files: Map<number, FileRecord>;
+	visibleFiles: Set<number>;
+	visibleLineages: Set<number>;
+	limit: number;
+	threadLimit: number;
+	usedQuery: () => string;
+	quotedFallback: () => boolean;
+}
+
+/**
+ * `order: 'recent'`: newest matching entry per lineage, newest lineage first.
+ *
+ * Two steps, because FTS5 refuses `bm25()` and `snippet()` inside an aggregate
+ * and the relevance path's `LIMIT fetch` cannot be reused: ordered by time, one
+ * busy lineage (an agent session repeating a term) can own the first 2,000
+ * rows and crowd the page down to a single conversation. So step one walks
+ * EVERY match as bare ids ordered by `e.ts`, which costs what the relevance
+ * query costs anyway (bm25 ordering also has to visit every match), and step
+ * two computes snippet and score for just the `limit` chosen chunks.
+ */
+function searchRecent(
+	db: DB,
+	query: SearchQuery,
+	now: number,
+	ctx: RecentContext,
+): SearchOutcome {
+	const ids = ctx.runMatch<{
+		chunk_id: number;
+		entry_id: number;
+		lineage_id: number;
+	}>(
+		`
+    SELECT c.id AS chunk_id, e.id AS entry_id, e.lineage_id
+    FROM chunk_fts
+    JOIN chunk c ON c.id = chunk_fts.rowid
+    JOIN entry e ON e.id = c.entry_id
+    WHERE chunk_fts MATCH ?${ctx.clauses.join('')}
+    ORDER BY e.ts IS NULL, e.ts DESC, e.id DESC, c.id
+  `,
+		[],
+	);
+
+	interface Group {
+		chunkId: number;
+		threads: ThreadRef[];
+		otherHits: number;
+	}
+	const groups = new Map<number, Group>();
+	// Lineages newest first; not to be confused with `query.order`.
+	const groupOrder: number[] = [];
+	for (const row of ids) {
+		const lineageId = Number(row.lineage_id);
+		// Cheap prefilter: a lineage with no visible thread can never be a hit,
+		// and checking membership for each of its matches would be pure waste.
+		if (!ctx.visibleLineages.has(lineageId)) continue;
+		const existing = groups.get(lineageId);
+		if (existing) {
+			// Rows arrive newest first, so the first visible one stays the
+			// representative and everything after it only counts.
+			existing.otherHits++;
+			continue;
+		}
+		const threads = collectThreads(
+			Number(row.entry_id),
+			ctx.memberStmt,
+			ctx.files,
+			ctx.visibleFiles,
+		);
+		if (threads.length === 0) continue;
+		groups.set(lineageId, {
+			chunkId: Number(row.chunk_id),
+			threads,
+			otherHits: 0,
+		});
+		groupOrder.push(lineageId);
+	}
+
+	const detailStmt = db.prepare(`
+    SELECT e.id AS entry_id, e.entry_key, e.lineage_id, e.role, e.tool, e.ts,
+           c.kind AS kind,
+           bm25(chunk_fts) AS bm,
+           snippet(chunk_fts, 0, '\u0001', '\u0002', '…', 14) AS snip
+    FROM chunk_fts
+    JOIN chunk c ON c.id = chunk_fts.rowid
+    JOIN entry e ON e.id = c.entry_id
+    WHERE chunk_fts MATCH ? AND chunk_fts.rowid = ?
+  `);
+	const usedQuery = ctx.usedQuery();
+	const hits: SearchHit[] = [];
+	// Walks past a lineage whose chunk cannot be re-read rather than slicing
+	// first, so the page still fills to `limit` when more lineages exist.
+	for (const lineageId of groupOrder) {
+		if (hits.length >= ctx.limit) break;
+		const group = groups.get(lineageId)!;
+		// BigInt, never a JS number: node:sqlite binds a number as a REAL, and FTS5
+		// (SQLite 3.51.2, Node 24) then drops `rowid = ?` WITHOUT applying it, so
+		// the statement returns every match and `.get()` hands back the wrong
+		// chunk. Measured: number -> all rows, BigInt -> the one row.
+		const row = detailStmt.get(usedQuery, BigInt(group.chunkId)) as unknown as
+			RawHit | undefined;
+		if (!row) continue;
+		const hit = makeHit(
+			row,
+			row.kind,
+			scoreOf(row, query, now),
+			group.threads,
+			ctx.threadLimit,
+		);
+		hit.otherHits = group.otherHits;
+		hits.push(hit);
+	}
+
+	return {
+		hits,
+		usedQuery,
+		scanned: groupOrder.length,
+		quotedFallback: ctx.quotedFallback(),
 	};
 }
 
@@ -340,7 +516,16 @@ function buildHit(
 		visibleFiles,
 	);
 	if (threads.length === 0) return null;
+	return makeHit(row, kind, score, threads, threadLimit);
+}
 
+function makeHit(
+	row: RawHit,
+	kind: ChunkKind,
+	score: number,
+	threads: ThreadRef[],
+	threadLimit: number,
+): SearchHit {
 	return {
 		entryId: Number(row.entry_id),
 		entryKey: row.entry_key,

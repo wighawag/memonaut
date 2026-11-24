@@ -54,6 +54,7 @@ Everything is global by default, which is usually right and occasionally noisy.
 - `since: "2026-07-01"` — bound the time range.
 - `role: ["user"]` — only what the human typed. Very effective for finding a decision or a requirement.
 - `tool: ["bash"]` — messages involving a given tool.
+- `order: "recent"`: newest matching message first instead of most relevant. Use it for "when did we last talk about X" or "what is the latest on X": relevance can rank an old, thorough discussion above last week's one-line update.
 
 Start broad, then narrow. A result count in the dozens means add a filter; zero results usually means your phrase was too specific, so drop a word or try `OR`.
 

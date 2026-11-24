@@ -21,7 +21,14 @@ import {
 	DEFAULT_MAX_PER_FILE,
 	regexSearch,
 } from './regex.js';
-import {indexStats, readThread, resolveThread, search} from './search.js';
+import {
+	indexStats,
+	readThread,
+	resolveThread,
+	search,
+	SEARCH_ORDERS,
+	type SearchOrder,
+} from './search.js';
 import {
 	availableSkills,
 	destinationFor,
@@ -60,6 +67,8 @@ SEARCH OPTIONS
   --private              Include transcripts matched by the config's private globs
   --raw                  Pass the query to FTS5 verbatim (no quoting fallback)
   --no-recency           Rank on bm25 x kind weight only
+  --order <o>            relevance (default) | recent: newest matching message
+                         first, one per fork lineage, ordered before --limit
   --path                 Show full transcript paths
   --json                 Machine-readable output
   --no-sync              Skip the incremental catch-up before querying
@@ -273,6 +282,11 @@ export function searchFlagError(
 		if (stray)
 			return `--${stray} applies to full-text ranking, and a regex search has no bm25 to rank with`;
 	}
+	if (
+		given.order !== undefined &&
+		!SEARCH_ORDERS.includes(given.order as SearchOrder)
+	)
+		return `--order is relevance or recent, not "${String(given.order)}"`;
 	for (const [flag, min] of NUMERIC_FLAGS) {
 		const raw = given[flag];
 		if (raw === undefined) continue;
@@ -325,6 +339,7 @@ async function cmdSearch(argv: string[]): Promise<void> {
 			private: {type: 'boolean', default: false},
 			raw: {type: 'boolean', default: false},
 			'no-recency': {type: 'boolean', default: false},
+			order: {type: 'string'},
 			path: {type: 'boolean', default: false},
 			json: {type: 'boolean', default: false},
 			'no-sync': {type: 'boolean', default: false},
@@ -364,6 +379,7 @@ async function cmdSearch(argv: string[]): Promise<void> {
 		includePrivate: Boolean(values.private),
 		limit: Number(values.limit),
 		threadLimit: threadsRaw === 'all' ? -1 : Number(threadsRaw),
+		order: values.order as SearchOrder | undefined,
 	};
 	const style = makeStyle(colorsEnabled());
 	const render = {style, showPath: Boolean(values.path)};

@@ -53,7 +53,7 @@ export default function extension(pi: ExtensionAPI): void {
 			'something from an earlier session ("what did we decide about X", "we discussed this before", ' +
 			'"the approach we tried last month"), when you need context that is not in the current ' +
 			'conversation, or before redoing analysis that may already exist. It searches ALL projects by ' +
-			'default: pass project or cwd to narrow, since to bound the time range. The query is an FTS5 ' +
+			'default: pass project or cwd to narrow, since to bound the time range, order "recent" for the most recent mention rather than the most relevant. The query is an FTS5 ' +
 			'expression: bare words are ANDed, "quoted phrases" match in order, OR and NOT work, NEAR(a b, 5) ' +
 			'matches within a window, and a trailing * is a prefix. Results are grouped per conversation; ' +
 			'when a match falls in history shared by several forked conversations, every fork that inherited ' +
@@ -105,6 +105,14 @@ export default function extension(pi: ExtensionAPI): void {
 			threads: Type.Optional(
 				Type.Number({
 					description: 'Forked threads listed per result, 1-25 (default 3).',
+				}),
+			),
+			order: Type.Optional(
+				// A plain string, validated in queries.ts: some providers reject the
+				// anyOf a union of literals compiles to.
+				Type.String({
+					description:
+						'"relevance" (default) or "recent": newest matching message first, one per conversation family, so the most recent mention is never cut by the limit.',
 				}),
 			),
 		}),

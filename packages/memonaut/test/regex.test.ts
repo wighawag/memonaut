@@ -59,6 +59,16 @@ describe('search flags', () => {
 		expect(searchFlagError({}, 'some words', undefined)).toBeNull();
 	});
 
+	it('accepts --order on both paths and rejects an unknown one', () => {
+		expect(
+			searchFlagError({order: 'recent'}, 'some words', undefined),
+		).toBeNull();
+		expect(searchFlagError({order: 'relevance'}, '', 'pat')).toBeNull();
+		expect(searchFlagError({order: 'newest'}, 'some words', undefined)).toMatch(
+			/--order is relevance or recent/,
+		);
+	});
+
 	it('rejects a ranking flag on the regex path, which has nothing to rank', () => {
 		expect(searchFlagError({raw: true}, '', 'pat')).toMatch(/--raw applies to/);
 		expect(searchFlagError({'no-recency': true}, '', 'pat')).toMatch(
@@ -118,6 +128,20 @@ describe('regex search: it needs ripgrep, and says so', () => {
 		await expect(
 			regexSearch(db, {pattern: 'anything', binary: missing}),
 		).rejects.toThrow(/install it/);
+		db.close();
+	});
+
+	it('accepts order for symmetry but refuses an unknown one before spawning', async () => {
+		const db = openDb(box.config.dbPath, {readOnly: true});
+		const missing = path.join(box.dataDir, 'definitely-not-ripgrep');
+		const none = {project: ['nothing-here'], binary: missing};
+		for (const order of ['relevance', 'recent'] as const)
+			expect(
+				(await regexSearch(db, {pattern: 'anything', order, ...none})).hits,
+			).toEqual([]);
+		await expect(
+			regexSearch(db, {pattern: 'anything', order: 'newest' as never, ...none}),
+		).rejects.toThrow(/unknown search order/);
 		db.close();
 	});
 

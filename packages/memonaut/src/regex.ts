@@ -2,7 +2,13 @@ import type {DB} from './db.js';
 import type {ChunkKind, SearchHit} from './model.js';
 import {extractEntry} from './pi-source.js';
 import {ripgrep, type RipgrepMatch} from './ripgrep.js';
-import {collectThreads, loadFiles, visibleSets} from './search.js';
+import {
+	collectThreads,
+	loadFiles,
+	SEARCH_ORDERS,
+	type SearchOrder,
+	visibleSets,
+} from './search.js';
 
 /**
  * Exact regex search, delegated to ripgrep, resolved back through the index.
@@ -51,6 +57,12 @@ export interface RegexQuery {
 	maxMatches?: number;
 	/** Override the ripgrep binary (tests, unusual installs). */
 	binary?: string;
+	/**
+	 * Accepted for symmetry with the full-text `SearchQuery.order`. There is no
+	 * bm25 here, so both values mean the same thing: newest matching entry per
+	 * lineage, newest first. That is exactly what `recent` means on the FTS path.
+	 */
+	order?: SearchOrder;
 }
 
 export interface RegexOutcome {
@@ -192,6 +204,11 @@ export async function regexSearch(
 	query: RegexQuery,
 ): Promise<RegexOutcome> {
 	const limit = query.limit ?? 20;
+	// Validated anyway, so a typo fails the same way on both paths.
+	if (query.order !== undefined && !SEARCH_ORDERS.includes(query.order))
+		throw new Error(
+			`unknown search order "${String(query.order)}": expected ${SEARCH_ORDERS.join(' or ')}`,
+		);
 	const threadLimit = query.threadLimit ?? 3;
 	// A cap that is NaN or zero would mean "collect every match in the corpus",
 	// which is exactly the unbounded read this is here to prevent.

@@ -12,6 +12,8 @@ import {
 	relativeTime,
 	resolveThread,
 	search,
+	SEARCH_ORDERS,
+	type SearchOrder,
 	syncIfStale,
 	tildify,
 	type ChunkKind,
@@ -322,6 +324,8 @@ export interface SearchParams {
 	until?: string;
 	limit?: number;
 	threads?: number;
+	/** `recent`: newest mention first, ordered before `limit`. */
+	order?: string;
 }
 
 function renderHit(hit: SearchHit, position: number, now: number): string[] {
@@ -367,6 +371,12 @@ export function runSearch(
 	if (isOutcome(opened)) return opened;
 	const db = opened;
 	try {
+		const order = params.order ?? 'relevance';
+		if (!SEARCH_ORDERS.includes(order as SearchOrder))
+			return {
+				isError: true,
+				text: `order must be "relevance" or "recent", not "${order}".`,
+			};
 		const limit = Math.min(Math.max(params.limit ?? 8, 1), 50);
 		const outcome = search(
 			db,
@@ -381,6 +391,7 @@ export function runSearch(
 				until: params.until,
 				limit,
 				threadLimit: Math.min(Math.max(params.threads ?? 3, 1), 25),
+				order: order as SearchOrder,
 				// Private transcripts are never exposed here. That is the entire
 				// point of the config's `private` list: things the user is willing
 				// to index for themselves but not to hand to an agent.
@@ -411,7 +422,7 @@ export function runSearch(
 			: params.cwd?.length
 				? `cwd ${params.cwd.join(', ')}`
 				: 'all projects';
-		const header = `${outcome.hits.length} result(s) · query ${outcome.usedQuery} · scope: ${scope}`;
+		const header = `${outcome.hits.length} result(s) · query ${outcome.usedQuery} · scope: ${scope}${order === 'recent' ? ' · newest first' : ''}`;
 		const lines = [header, ''];
 		outcome.hits.forEach((hit, i) => lines.push(...renderHit(hit, i + 1, now)));
 		lines.push('');
@@ -426,6 +437,7 @@ export function runSearch(
 				...state.details,
 				usedQuery: outcome.usedQuery,
 				quotedFallback: outcome.quotedFallback,
+				order,
 				hits: outcome.hits.map((h) => ({
 					role: h.role,
 					ts: h.ts,

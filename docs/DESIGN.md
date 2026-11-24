@@ -127,6 +127,16 @@ relevance = -bm25(chunk_fts) × KIND_WEIGHT[kind] × recencyBoost(ts)
 
 Results are grouped by lineage, keeping the best hit and reporting how many others were folded in. SQL over-fetches (20x the limit) because both re-weighting and grouping collapse rows.
 
+### `order: 'recent'`
+
+Newest first is not a re-sort of the relevance page: a recent but weak match ranked 30th would never arrive. So `recent` changes three things together. Each lineage is represented by its **newest** matching entry (there is no takeover: rows arrive newest first and the first visible one wins); hits are ordered by that entry's `ts`, descending, null last, with no score re-sort; and the limit counts **distinct lineages** over every match, not over a fixed fetch window. That last point is why it is two queries rather than a different `ORDER BY`: one busy agent session repeating a term can own the first 2,000 rows by time, and FTS5 refuses `bm25()` / `snippet()` inside a `GROUP BY` aggregate. Step one walks every match as bare ids ordered by `e.ts`; step two computes snippet and score for the `limit` chosen chunks only.
+
+`score` is still the relevance formula above for the representative chunk, informative only. `scanned` is exact under `recent` (every match is grouped), where under `relevance` it only counts the fetched window. The regex path was already newest first per lineage, so it accepts `order` for symmetry and treats both values the same.
+
+Measured on the live index (~620k entries), limit 20, warm: `the` 2,251 ms relevance vs 559 ms recent (6,043 lineages grouped, ~130 MB more RSS for the id list); `deploy` 43 vs 42 ms; `memonaut` 20 vs 16 ms. Bm25 ordering has to visit every match too, so walking them by time costs no more.
+
+Step two binds the chunk id as a BigInt. node:sqlite binds a JS number as a REAL, and FTS5 (SQLite 3.51.2, Node 24) then silently drops a `rowid = ?` constraint next to `MATCH`, returning every match, so `.get()` would hand back the wrong chunk.
+
 ## Exact search: `--regex`, delegated to ripgrep
 
 FTS5 tokenises, so it can never match inside an identifier and it only knows the text the tier extracted. Trigram tokenisation would fix the first at roughly triple the index size, and would do nothing about the second. So the exact path reads the **original transcripts** and ripgrep does the scanning.
