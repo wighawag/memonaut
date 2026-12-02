@@ -43,14 +43,14 @@
 		"skills"
 	],
 	"engines": {
-		"node": ">=22.5.0"
+		"node": ">=24"
 	},
 	"dependencies": {},
 	"devDependencies": {
 		"@types/node": "^25.2.0",
 		"as-soon": "^0.1.5",
 		"tsx": "^4.21.0",
-		"typescript": "^5.3.3",
+		"typescript": "^6",
 		"vitest": "^4.0.18"
 	},
 	"scripts": {
