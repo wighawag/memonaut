@@ -3,6 +3,7 @@
 		"target": "ESNext",
 		"module": "NodeNext",
 		"lib": ["ESNext", "dom"],
+		"types": ["node"],
 		"moduleResolution": "NodeNext",
 		"declaration": true,
 		"declarationMap": true,
